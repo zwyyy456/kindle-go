@@ -329,6 +329,33 @@ func TestEPUBGenerationRequiresPersistedReportAndRechecksSource(t *testing.T) {
 	if _, err := service.Create(context.Background(), CreateRequest{BookID: invalid.Book.ID, Formats: []string{"azw3"}}); err == nil || !strings.Contains(err.Error(), "epub_incompatible") {
 		t.Fatalf("incompatible create error = %v", err)
 	}
+	// A persisted task must still reject incompatible input at execution time.
+	var params Parameters
+	if err := json.Unmarshal([]byte(tasks[0].ParametersJSON), &params); err != nil {
+		t.Fatal(err)
+	}
+	params.ExpectedSHA256 = invalid.Book.Original.SHA256
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := taskService.Create(context.Background(), task.CreateRequest{
+		BookID: invalid.Book.ID, Type: task.GenerateAZW3, InputFileID: invalid.Book.Original.ID, ParametersJSON: string(encoded),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		done <- task.NewRunner(taskService, map[task.Type]task.Executor{task.GenerateAZW3: executor}).Run(ctx)
+	}()
+	failed := waitGenerationStatus(t, taskService, queued.ID, task.Failed)
+	cancel()
+	<-done
+	if failed.ErrorCode != "epub_incompatible" || !strings.Contains(failed.ErrorMessage, "c.xhtml") {
+		t.Fatalf("incompatible execution = %s: %s", failed.ErrorCode, failed.ErrorMessage)
+	}
 }
 
 func generationEPUB(t *testing.T, broken bool) []byte {

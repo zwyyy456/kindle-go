@@ -2,6 +2,7 @@ package generation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,12 +41,6 @@ func (e *Executor) Execute(ctx context.Context, value task.Task, progress task.P
 		return err
 	}
 	defer e.library.RemoveTaskWork(value.ID)
-	if params.InputFormat == "epub" {
-		analysis := epub.Analyze(inputPath, epub.Options{DefaultLanguage: params.DefaultLanguage})
-		if !analysis.Compatible() {
-			return &task.ExecutionError{Code: "epub_incompatible", Message: analysis.Issues[0].Message}
-		}
-	}
 	if err := progress.Report(ctx, "parse", 1, 4); err != nil {
 		return err
 	}
@@ -62,6 +57,10 @@ func (e *Executor) Execute(ctx context.Context, value task.Task, progress task.P
 	})
 	if err != nil {
 		_ = os.Remove(outputPath)
+		var compatibilityErr *epub.CompatibilityError
+		if errors.As(err, &compatibilityErr) {
+			return &task.ExecutionError{Code: "epub_incompatible", Err: err}
+		}
 		return &task.ExecutionError{Code: "conversion_failed", Err: err}
 	}
 	if err := progress.Report(ctx, "write", 3, 4); err != nil {

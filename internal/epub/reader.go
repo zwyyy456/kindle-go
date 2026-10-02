@@ -1,8 +1,6 @@
 package epub
 
 import (
-	"errors"
-
 	"github.com/flashdict/kindle2flashdict/internal/ebook"
 )
 
@@ -10,10 +8,17 @@ type Options struct {
 	DefaultLanguage string
 }
 
+// CompatibilityError identifies an EPUB that cannot be converted by the reader.
+type CompatibilityError struct {
+	Issue CompatibilityIssue
+}
+
+func (e *CompatibilityError) Error() string { return e.Issue.Message }
+
 func Read(filename string, opts Options) (ebook.Book, error) {
 	analysis := Analyze(filename, opts)
 	if len(analysis.Issues) != 0 {
-		return ebook.Book{}, errors.New(analysis.Issues[0].Message)
+		return ebook.Book{}, &CompatibilityError{Issue: analysis.Issues[0]}
 	}
 	return analysis.Book, nil
 }

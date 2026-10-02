@@ -2,6 +2,7 @@ package epub
 
 import (
 	"archive/zip"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -122,7 +123,9 @@ func TestReadRejectsRootfileOutsideArchive(t *testing.T) {
 	filename := writeFixture(t, map[string]string{
 		"META-INF/container.xml": containerFixture("../outside.opf"),
 	})
-	if _, err := Read(filename, Options{}); err == nil || !strings.Contains(err.Error(), "escapes archive root") {
+	_, err := Read(filename, Options{})
+	var compatibilityErr *CompatibilityError
+	if !errors.As(err, &compatibilityErr) || !strings.Contains(err.Error(), "escapes archive root") {
 		t.Fatalf("error = %v", err)
 	}
 }
