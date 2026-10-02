@@ -47,28 +47,14 @@ func (h Handler) handleTXTPreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	analysis, err := h.generation.PreviewTXT(r.Context(), generation.PreviewRequest{
+	preview, err := h.generation.PreviewTXT(r.Context(), generation.PreviewRequest{
 		BookID: bookID, InputFileID: r.Form.Get("input_file_id"), Options: options,
 	})
 	if err != nil {
 		h.writeActionError(w, r, err, http.StatusBadRequest, "TXT preview could not be generated. Check the selected input and parameters.")
 		return
 	}
-	data := txtPreviewPageData{
-		BookID: bookID, Charset: analysis.Charset,
-		OriginalLines: analysis.Stats.Text.OriginalLines, DroppedLines: analysis.Stats.Text.DroppedLines,
-		BlankLines: analysis.Stats.Text.BlankLines, MergedLines: analysis.Stats.Text.MergedLines,
-		Sections: analysis.Stats.SectionCount, Paragraphs: analysis.Stats.ParagraphCount,
-	}
-	for _, entry := range analysis.TOC {
-		data.TOC = append(data.TOC, entry.Title)
-		for _, child := range entry.Children {
-			data.TOC = append(data.TOC, "— "+child.Title)
-		}
-	}
-	if err := txtPreviewTemplate.Execute(w, data); err != nil {
-		h.writeInternalError(w, r, err)
-	}
+	h.renderBookDetail(w, r, &preview)
 }
 
 func generationOptionsFromForm(r *http.Request) (generation.Options, error) {

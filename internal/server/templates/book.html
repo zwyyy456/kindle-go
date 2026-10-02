@@ -15,9 +15,9 @@
   {{if .CanGenerate}}<fieldset>
     <legend>Generate</legend>
     <form method="post" action="/books/{{.Book.ID}}/generate">
-      <label>Input file <select name="input_file_id">{{range .GenerationInputs}}<option value="{{.ID}}">{{.Name}} ({{.Role}}{{if .HasUnresolved}}, unresolved locations kept{{end}})</option>{{end}}</select></label>
-      <label><input type="checkbox" name="format" value="azw3" checked> AZW3</label>
-      {{if eq .Book.InputFormat "txt"}}<label><input type="checkbox" name="format" value="epub"> EPUB</label>{{end}}
+      <label>Input file <select name="input_file_id">{{range .GenerationInputs}}<option value="{{.ID}}" {{if eq .ID $.InputFileID}}selected{{end}}>{{.Name}} ({{.Role}}{{if .HasUnresolved}}, unresolved locations kept{{end}})</option>{{end}}</select></label>
+      <label><input type="checkbox" name="format" value="azw3" {{if .GenerateAZW3}}checked{{end}}> AZW3</label>
+      {{if eq .Book.InputFormat "txt"}}<label><input type="checkbox" name="format" value="epub" {{if .GenerateEPUB}}checked{{end}}> EPUB</label>{{end}}
       <label>Title <input type="text" name="title" value="{{.Book.TitleDefault}}"></label>
       <label>Author <input type="text" name="author" value="{{.Defaults.Author}}"></label>
       <label>Language <input type="text" name="language" value="{{.Defaults.Language}}"></label>
@@ -39,6 +39,8 @@
       <button type="submit">Queue generation</button>
     </form>
   </fieldset>{{else}}<p class="error">AZW3 generation is unavailable because this EPUB did not pass compatibility analysis.</p>{{end}}
+
+  {{with .Preview}}{{template "txt-preview" .}}{{end}}
 
   <form method="post" action="/books/{{.Book.ID}}/proofreads"><button type="submit">Start AI proofreading with Codex CLI</button></form>
 

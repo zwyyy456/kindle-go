@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"log"
 	"mime/multipart"
@@ -630,13 +631,16 @@ func TestBookDeletionReportsLibraryPolicyConflict(t *testing.T) {
 }
 
 func TestTXTPreviewUsesSubmittedParameters(t *testing.T) {
-	handler, service, _, _ := newHTTPTestHandler(t)
+	handler, service, taskService, _ := newHTTPTestHandler(t)
 	result, err := service.Import(context.Background(), library.ImportRequest{Filename: "book.txt", Reader: strings.NewReader("第一章 开始\n广告\n正文。")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	form := url.Values{
-		"title": {"预览标题"}, "split_level": {"1"},
+		"title": {`预览 "标题" &`}, "author": {"预览作者"}, "language": {"zh-CN"}, "split_level": {"1"},
+		"input_file_id": {result.Book.Original.ID}, "format": {"epub"},
+		"cover_present": {"1"}, "merge_lines_present": {"1"}, "trim_blank_lines_present": {"1"},
+		"line_height": {"1.9"}, "paragraph_spacing": {"1em"}, "paragraph_indent": {"3em"}, "text_align": {"left"},
 		"drop_regex": {`^广告$`}, "replace_json": {`[{"pattern":"正文","with":"内容"}]`},
 	}
 	request := httptest.NewRequest(http.MethodPost, "/books/"+result.Book.ID+"/txt-preview", strings.NewReader(form.Encode()))
@@ -645,6 +649,30 @@ func TestTXTPreviewUsesSubmittedParameters(t *testing.T) {
 	handler.WebMux().ServeHTTP(response, request)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "utf-8") || !strings.Contains(response.Body.String(), "第一章 开始") || !strings.Contains(response.Body.String(), "dropped 1") {
 		t.Fatalf("preview = %d, %q", response.Code, response.Body.String())
+	}
+	for _, want := range []string{
+		`name="title" value="` + html.EscapeString(form.Get("title")) + `"`,
+		`name="author" value="预览作者"`, `name="line_height" value="1.9"`,
+		`value="` + result.Book.Original.ID + `" selected`,
+		`name="format" value="epub" checked`, `name="format" value="azw3" >`,
+		`name="cover" value="1" >`, `name="merge_lines" value="1" >`, `name="trim_blank_lines" value="1" >`,
+		html.EscapeString(`[{"Pattern":"正文","With":"内容"}]`), `^广告$`, "Queue generation",
+	} {
+		if !strings.Contains(response.Body.String(), want) {
+			t.Fatalf("preview form missing %q", want)
+		}
+	}
+	generate := httptest.NewRequest(http.MethodPost, "/books/"+result.Book.ID+"/generate", strings.NewReader(form.Encode()))
+	generate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	queued := httptest.NewRecorder()
+	handler.WebMux().ServeHTTP(queued, generate)
+	tasks, err := taskService.List(context.Background(), result.Book.ID)
+	if err != nil || queued.Code != http.StatusSeeOther || len(tasks) != 1 {
+		t.Fatalf("generation after preview = %d, %d tasks, %v", queued.Code, len(tasks), err)
+	}
+	params, err := generation.ParseParameters(tasks[0].ParametersJSON)
+	if err != nil || params.Metadata.Title != form.Get("title") || params.OutputFormat != "epub" || params.Cover || params.TXT.MergeLines || params.TXT.TrimBlankLines || params.Style.LineHeight != 1.9 || len(params.TXT.Replace) != 1 || params.TXT.Replace[0].With != "内容" {
+		t.Fatalf("generation parameters did not retain preview options: %v", err)
 	}
 	invalid := url.Values{"replace_json": {"not-json"}}
 	invalidRequest := httptest.NewRequest(http.MethodPost, "/books/"+result.Book.ID+"/txt-preview", strings.NewReader(invalid.Encode()))

@@ -239,6 +239,10 @@ type kindlePageData struct {
 }
 
 type bookPageData struct {
+	InputFileID      string
+	GenerateAZW3     bool
+	GenerateEPUB     bool
+	Preview          *txtPreviewPageData
 	Book             recordView
 	Files            []fileView
 	Tasks            []taskView
@@ -296,7 +300,6 @@ type taskDetailPageData struct {
 }
 
 type txtPreviewPageData struct {
-	BookID        string
 	Charset       string
 	OriginalLines int
 	DroppedLines  int

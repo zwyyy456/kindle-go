@@ -110,6 +110,10 @@ func (h Handler) handleImportConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Handler) handleBookDetail(w http.ResponseWriter, r *http.Request) {
+	h.renderBookDetail(w, r, nil)
+}
+
+func (h Handler) renderBookDetail(w http.ResponseWriter, r *http.Request, preview *generation.TXTPreview) {
 	id := r.PathValue("bookID")
 	detail, ok, err := h.library.GetBookDetail(r.Context(), id)
 	if err != nil {
@@ -174,12 +178,37 @@ func (h Handler) handleBookDetail(w http.ResponseWriter, r *http.Request) {
 			TitleDefault: strings.TrimSuffix(detail.Book.Original.DisplayName, filepath.Ext(detail.Book.Original.DisplayName)),
 		},
 		Files: files, Tasks: taskViews(tasks), ProofreadRuns: runs, GenerationInputs: generationInputs, Message: r.URL.Query().Get("message"), Compatibility: detail.Compatibility,
-		CanGenerate: len(generationInputs) != 0,
+		CanGenerate: len(generationInputs) != 0, GenerateAZW3: true,
 	}
 	defaults, err := h.settings.Current(r.Context())
 	if err != nil {
 		h.writeInternalError(w, r, err)
 		return
+	}
+	if preview != nil {
+		params := preview.Parameters
+		defaults.Author, defaults.Language, defaults.Cover = params.Metadata.Author, params.Metadata.Language, params.Cover
+		defaults.TXT, defaults.Style = params.TXT, params.Style
+		data.Book.TitleDefault = params.Metadata.Title
+		data.InputFileID = preview.InputFileID
+		data.GenerateAZW3 = len(r.Form["format"]) == 0
+		for _, format := range r.Form["format"] {
+			data.GenerateAZW3 = data.GenerateAZW3 || format == "azw3"
+			data.GenerateEPUB = data.GenerateEPUB || format == "epub"
+		}
+		analysis := preview.Analysis
+		data.Preview = &txtPreviewPageData{
+			Charset: analysis.Charset, OriginalLines: analysis.Stats.Text.OriginalLines,
+			DroppedLines: analysis.Stats.Text.DroppedLines, BlankLines: analysis.Stats.Text.BlankLines,
+			MergedLines: analysis.Stats.Text.MergedLines, Sections: analysis.Stats.SectionCount,
+			Paragraphs: analysis.Stats.ParagraphCount,
+		}
+		for _, entry := range analysis.TOC {
+			data.Preview.TOC = append(data.Preview.TOC, entry.Title)
+			for _, child := range entry.Children {
+				data.Preview.TOC = append(data.Preview.TOC, "— "+child.Title)
+			}
+		}
 	}
 	data.Defaults = defaults
 	data.DropRegex = strings.Join(defaults.TXT.DropRegex, "\n")

@@ -60,28 +60,38 @@ func userErrorf(format string, args ...any) error {
 	return &UserError{err: fmt.Errorf(format, args...)}
 }
 
-func (s *Service) PreviewTXT(ctx context.Context, req PreviewRequest) (converter.TXTAnalysis, error) {
+type TXTPreview struct {
+	Analysis    converter.TXTAnalysis
+	Parameters  Parameters
+	InputFileID string
+}
+
+func (s *Service) PreviewTXT(ctx context.Context, req PreviewRequest) (TXTPreview, error) {
 	input, err := s.resolveInput(ctx, req.BookID, req.InputFileID)
 	if err != nil {
-		return converter.TXTAnalysis{}, err
+		return TXTPreview{}, err
 	}
 	if input.Format != "txt" {
-		return converter.TXTAnalysis{}, userErrorf("TXT preview is only available for TXT books")
+		return TXTPreview{}, userErrorf("TXT preview is only available for TXT books")
 	}
 	path, _, err := s.library.ResolveInput(ctx, req.BookID, input.ID, input.SHA256)
 	if err != nil {
-		return converter.TXTAnalysis{}, err
+		return TXTPreview{}, err
 	}
 	params, err := s.parameters(ctx, input, "epub", req.Options)
 	if err != nil {
-		return converter.TXTAnalysis{}, err
+		return TXTPreview{}, err
 	}
 	cfg := txtconfig.Defaults()
 	cfg.Metadata = params.Metadata
 	cfg.TXT = params.TXT
 	cfg.Style = params.Style
 	cfg.Output.Cover = params.Cover
-	return converter.AnalyzeTXT(path, cfg)
+	analysis, err := converter.AnalyzeTXT(path, cfg)
+	if err != nil {
+		return TXTPreview{}, err
+	}
+	return TXTPreview{Analysis: analysis, Parameters: params, InputFileID: input.ID}, nil
 }
 
 func (s *Service) Inputs(ctx context.Context, bookID string) ([]InputAssessment, error) {

@@ -260,8 +260,8 @@ func TestGenerationCanUseReadyRevisionAsImmutableInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if analysis.Stats.Text.DroppedLines != 1 {
-		t.Fatalf("revision preview stats = %#v", analysis.Stats)
+	if analysis.Analysis.Stats.Text.DroppedLines != 1 {
+		t.Fatalf("revision preview stats = %#v", analysis.Analysis.Stats)
 	}
 	created, err := service.Create(context.Background(), CreateRequest{BookID: book.ID, InputFileID: committed.Revision.ID, Formats: []string{"epub"}})
 	if err != nil {

@@ -11,18 +11,17 @@ var webAssets embed.FS
 
 var (
 	webTemplate        = mustParseTemplate("templates/books.html")
-	bookTemplate       = mustParseTemplate("templates/book.html")
+	bookTemplate       = mustParseTemplate("templates/book.html", "templates/txt-preview.html")
 	tasksTemplate      = mustParseTemplate("templates/tasks.html")
 	taskDetailTemplate = mustParseTemplate("templates/task-detail.html")
 	proofreadTemplate  = mustParseTemplate("templates/proofread.html")
 	settingsTemplate   = mustParseTemplate("templates/settings.html")
-	txtPreviewTemplate = mustParseTemplate("templates/txt-preview.html")
 	kindleTemplate     = mustParseTemplate("templates/kindle.html")
 	webStaticFiles     = mustSubFS(webAssets, "static")
 )
 
-func mustParseTemplate(name string) *template.Template {
-	return template.Must(template.ParseFS(webAssets, name))
+func mustParseTemplate(names ...string) *template.Template {
+	return template.Must(template.ParseFS(webAssets, names...))
 }
 
 func mustSubFS(root fs.FS, directory string) fs.FS {
