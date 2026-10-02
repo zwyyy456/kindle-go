@@ -57,7 +57,17 @@ func (r *Runner) Run(ctx context.Context) error {
 	workersDone := make(chan error, 1)
 	go func() { workersDone <- r.runWorkers(runCtx) }()
 	heartbeatErr := make(chan error, 1)
-	go r.heartbeatLoop(runCtx, instanceID, heartbeatErr)
+	// Keep the lease alive until workers finish their cancellation cleanup.
+	heartbeatCtx, stopHeartbeat := context.WithCancel(context.WithoutCancel(ctx))
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		r.heartbeatLoop(heartbeatCtx, instanceID, heartbeatErr)
+	}()
+	defer func() {
+		stopHeartbeat()
+		<-heartbeatDone
+	}()
 	select {
 	case <-ctx.Done():
 		cancel()
@@ -107,17 +117,21 @@ func (r *Runner) release(instanceID string) {
 }
 
 func (r *Runner) runWorkers(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	errCh := make(chan error, 2)
 	go func() {
 		errCh <- r.worker(ctx, []Type{GenerateEPUB, GenerateAZW3, BuildRevisionTXT, BuildRevisionEPUB})
 	}()
 	go func() { errCh <- r.worker(ctx, []Type{Proofread}) }()
+	var firstErr error
 	for completed := 0; completed < 2; completed++ {
-		if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
-			return err
+		if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) && firstErr == nil {
+			firstErr = err
+			cancel()
 		}
 	}
-	return nil
+	return firstErr
 }
 
 func (r *Runner) heartbeatLoop(ctx context.Context, instanceID string, result chan<- error) {

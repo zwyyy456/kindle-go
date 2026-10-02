@@ -80,15 +80,10 @@ func (s Server) RunContext(ctx context.Context) error {
 	defer cancel()
 	_ = webServer.Shutdown(shutdownCtx)
 	_ = kindleServer.Shutdown(shutdownCtx)
-	select {
-	case runnerErr := <-runnerDone:
-		if runErr == nil && runnerErr != nil {
-			runErr = runnerErr
-		}
-	case <-shutdownCtx.Done():
-		if runErr == nil {
-			runErr = fmt.Errorf("task runner did not stop before shutdown timeout")
-		}
+	// The caller closes the store after RunContext returns, so cancellation
+	// cleanup must finish even when the HTTP shutdown deadline has expired.
+	if runnerErr := <-runnerDone; runErr == nil && runnerErr != nil {
+		runErr = runnerErr
 	}
 	if errors.Is(runErr, http.ErrServerClosed) {
 		return nil

@@ -3,7 +3,9 @@ package task
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +72,80 @@ func TestRunnerUsesOnePersistentFIFOWithIndependentExecutionSlots(t *testing.T) 
 	waitStatus(t, service, proofread.ID, Completed)
 	cancelRunner()
 	waitRunner(t, runnerDone)
+}
+
+func TestRunnerKeepsLeaseUntilWorkerCleanupAfterClaimFailure(t *testing.T) {
+	service, bookID, inputID := newTaskTestService(t)
+	db, err := sql.Open("sqlite3", filepath.Join(service.store.Root(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`CREATE TRIGGER fail_proofread_claim BEFORE UPDATE OF status ON tasks
+WHEN NEW.type = 'proofread' AND NEW.status = 'running'
+BEGIN SELECT RAISE(ABORT, 'claim failed'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, cleaning := make(chan string, 1), make(chan string, 1)
+	cleanupCtx, finishCleanup := context.WithCancel(context.Background())
+	defer finishCleanup()
+	executor := executorFunc(func(ctx context.Context, value Task, _ ProgressReporter) error {
+		started <- value.ID
+		<-ctx.Done()
+		cleaning <- value.ID
+		<-cleanupCtx.Done()
+		return ctx.Err()
+	})
+	if _, err := service.Create(context.Background(), CreateRequest{BookID: bookID, Type: GenerateEPUB, InputFileID: inputID}); err != nil {
+		t.Fatal(err)
+	}
+	runner := NewRunner(service, map[Type]Executor{GenerateEPUB: executor})
+	runner.heartbeat = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(ctx) }()
+	receive(t, started)
+	if _, err := service.Create(context.Background(), CreateRequest{BookID: bookID, Type: Proofread, InputFileID: inputID}); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, cleaning)
+	lock, ok, err := service.store.RuntimeLock(context.Background())
+	if err != nil || !ok {
+		t.Fatalf("lease during cleanup = %v, %v", ok, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("runner returned before cleanup: %v", err)
+		default:
+		}
+		current, ok, err := service.store.RuntimeLock(context.Background())
+		if err != nil || !ok {
+			t.Fatalf("lease during cleanup = %v, %v", ok, err)
+		}
+		if current.HeartbeatAt.After(lock.HeartbeatAt) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("lease was not renewed during cleanup")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	finishCleanup()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "claim failed") {
+			t.Fatalf("runner error = %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("runner did not stop after cleanup")
+	}
+	if _, ok, err := service.store.RuntimeLock(context.Background()); err != nil || ok {
+		t.Fatalf("lease after cleanup = %v, %v", ok, err)
+	}
 }
 
 func TestCancelQueuedAndRunningAndRetryFromBeginning(t *testing.T) {
