@@ -662,6 +662,9 @@ func TestTXTPreviewUsesSubmittedParameters(t *testing.T) {
 			t.Fatalf("preview form missing %q", want)
 		}
 	}
+	if strings.Contains(response.Body.String(), "/static/task-poll.js") {
+		t.Fatal("preview must not reload and resubmit its POST while a task runs")
+	}
 	generate := httptest.NewRequest(http.MethodPost, "/books/"+result.Book.ID+"/generate", strings.NewReader(form.Encode()))
 	generate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	queued := httptest.NewRecorder()

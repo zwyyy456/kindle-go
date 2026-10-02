@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>{{.Book.OriginalName}} — Kindle Go</title>
   <link rel="stylesheet" href="/static/web.css">
-  <script src="/static/task-poll.js" defer></script>
+  {{if not .Preview}}<script src="/static/task-poll.js" defer></script>{{end}}
 </head>
 <body>
   <p><a href="/books">← Library</a> · <a href="/tasks">All tasks</a></p>
