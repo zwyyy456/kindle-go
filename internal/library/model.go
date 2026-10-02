@@ -32,9 +32,10 @@ type File struct {
 }
 
 type BookDetail struct {
-	Book          Book
-	Files         []File
-	Compatibility *CompatibilityReport
+	LatestArtifacts []File
+	Book            Book
+	Files           []File
+	Compatibility   *CompatibilityReport
 }
 
 type CompatibilityReport struct {

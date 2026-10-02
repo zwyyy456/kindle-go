@@ -239,6 +239,7 @@ type kindlePageData struct {
 }
 
 type bookPageData struct {
+	LatestArtifacts  []fileView
 	InputFileID      string
 	GenerateAZW3     bool
 	GenerateEPUB     bool

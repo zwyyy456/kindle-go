@@ -123,6 +123,14 @@ func (s *Service) GetBookDetail(ctx context.Context, id string) (BookDetail, boo
 		projection = append(projection, fileFromStore(file))
 	}
 	detail := BookDetail{Book: book, Files: projection}
+	// FilesForBook returns newest first, including a stable ID tie-breaker.
+	seenFormats := make(map[string]bool)
+	for _, file := range projection {
+		if file.Role == "artifact" && (file.Format == "epub" || file.Format == "azw3") && !seenFormats[file.Format] {
+			detail.LatestArtifacts = append(detail.LatestArtifacts, file)
+			seenFormats[file.Format] = true
+		}
+	}
 	if book.SourceFormat == "epub" {
 		report, found, err := s.CompatibilityForFile(ctx, book.Original.ID)
 		if err != nil {

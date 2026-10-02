@@ -103,6 +103,13 @@ func TestCreateSnapshotsParametersAndRunnerGeneratesBothFormats(t *testing.T) {
 	if err != nil || len(kindleWithEPUB) != 1 || len(kindleWithEPUB[0].Files) != 2 || kindleWithEPUB[0].Files[1].ID == firstEPUBID {
 		t.Fatalf("updated Kindle EPUB projection = %#v, %v", kindleWithEPUB, err)
 	}
+	latest := make(map[string]string)
+	for _, file := range detail.LatestArtifacts {
+		latest[file.Format] = file.ID
+	}
+	if len(detail.LatestArtifacts) != 2 || latest["epub"] != kindleWithEPUB[0].Files[1].ID || latest["azw3"] != kindleWithEPUB[0].Files[0].ID {
+		t.Fatalf("latest detail artifacts = %#v", latest)
+	}
 	if _, _, err := libraryService.DownloadKindleFile(context.Background(), firstEPUBID, true); !os.IsNotExist(err) {
 		t.Fatalf("historical EPUB remained downloadable from Kindle listener: %v", err)
 	}

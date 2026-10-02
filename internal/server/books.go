@@ -177,7 +177,7 @@ func (h Handler) renderBookDetail(w http.ResponseWriter, r *http.Request, previe
 			InputFormat:  detail.Book.SourceFormat,
 			TitleDefault: strings.TrimSuffix(detail.Book.Original.DisplayName, filepath.Ext(detail.Book.Original.DisplayName)),
 		},
-		Files: files, Tasks: taskViews(tasks), ProofreadRuns: runs, GenerationInputs: generationInputs, Message: r.URL.Query().Get("message"), Compatibility: detail.Compatibility,
+		LatestArtifacts: fileViews(detail.LatestArtifacts), Files: files, Tasks: taskViews(tasks), ProofreadRuns: runs, GenerationInputs: generationInputs, Message: r.URL.Query().Get("message"), Compatibility: detail.Compatibility,
 		CanGenerate: len(generationInputs) != 0, GenerateAZW3: true,
 	}
 	defaults, err := h.settings.Current(r.Context())

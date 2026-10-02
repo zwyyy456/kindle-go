@@ -361,7 +361,7 @@ func TestBookDetailDisplaysArtifactProvenanceAndParameters(t *testing.T) {
 	handler.WebMux().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/books/"+result.Book.ID, nil))
 	body := response.Body.String()
 	for _, want := range []string{
-		"Source:", "source.txt", "/tasks/" + created.ID, "Parameters", "Input/output: TXT → EPUB", "产物标题",
+		"Latest generated files", "Latest EPUB", "All files", "Source:", "source.txt", "/tasks/" + created.ID, "Parameters", "Input/output: TXT → EPUB", "产物标题",
 		"H1 regex: ^H1$", "H2 regex: ^H2$", "^广告$", "错字", "正字",
 	} {
 		if response.Code != http.StatusOK || !strings.Contains(body, want) {
