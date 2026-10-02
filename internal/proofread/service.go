@@ -182,36 +182,37 @@ func (s *Service) CreateRevision(ctx context.Context, runID string, confirmUnres
 	if !ok || run.Status != "completed" {
 		return task.Task{}, userErrorf("completed proofread run not found")
 	}
-	views, err := s.candidateViews(ctx, run)
+	states, _, err := s.candidateStates(ctx, run.ID)
 	if err != nil {
 		return task.Task{}, err
 	}
+	markConflicts(states)
 	parameters := RevisionParameters{
 		SchemaVersion: taskParametersVersion,
 		RunID:         run.ID, SourceFileID: run.SourceFileID, SourceSHA256: run.SourceSHA256, Format: run.Format, EngineVersion: run.EngineVersion,
-		Decisions: make([]RevisionDecision, 0, len(views)),
+		Decisions: make([]RevisionDecision, 0, len(states)),
 	}
-	for _, view := range views {
+	for _, state := range states {
 		outcome := "keep_pending"
 		replacement := ""
 		switch {
-		case len(view.ConflictIDs) != 0:
+		case len(state.ConflictIDs) != 0:
 			outcome = "keep_conflict"
 			parameters.HasUnresolved = true
-		case view.Outcome == "automatic":
-			outcome, replacement = "apply_automatic", view.Replacement
-		case view.Outcome == "accepted":
-			outcome, replacement = "apply_accepted", view.Replacement
-		case view.Outcome == "modified":
-			outcome, replacement = "apply_modified", view.Replacement
-		case view.Outcome == "rejected":
+		case state.Outcome == "automatic":
+			outcome, replacement = "apply_automatic", state.Replacement
+		case state.Outcome == "accepted":
+			outcome, replacement = "apply_accepted", state.Replacement
+		case state.Outcome == "modified":
+			outcome, replacement = "apply_modified", state.Replacement
+		case state.Outcome == "rejected":
 			outcome = "keep_rejected"
 		default:
 			parameters.HasUnresolved = true
 		}
 		parameters.Decisions = append(parameters.Decisions, RevisionDecision{
-			CandidateID: view.Candidate.ID, Outcome: outcome, Replacement: replacement,
-			ExpectedOriginal: view.Candidate.ExpectedOriginal, LocationJSON: view.Candidate.LocationJSON,
+			CandidateID: state.Candidate.ID, Outcome: outcome, Replacement: replacement,
+			ExpectedOriginal: state.Candidate.ExpectedOriginal, LocationJSON: state.Candidate.LocationJSON,
 		})
 	}
 	if parameters.HasUnresolved && !confirmUnresolved {
@@ -269,23 +270,22 @@ func (s *Service) Decide(ctx context.Context, candidateID string, request Decisi
 		return result, userErrorf("decision must be accept, reject, or modify")
 	}
 	if request.Decision != "reject" {
-		views, err := s.candidateViews(ctx, run)
+		states, _, err := s.candidateStates(ctx, run.ID)
 		if err != nil {
 			return result, err
 		}
-		for index := range views {
-			if views[index].Candidate.ID == candidateID {
-				views[index].Outcome = request.Decision + "ed"
+		for index := range states {
+			if states[index].Candidate.ID == candidateID {
+				states[index].Outcome = request.Decision + "ed"
 				if request.Decision == "modify" {
-					views[index].Outcome = "modified"
+					states[index].Outcome = "modified"
 				}
-				views[index].Replacement = request.Replacement
-				views[index].ConflictIDs = nil
+				states[index].Replacement = request.Replacement
 			}
 		}
-		markConflicts(views)
-		for _, view := range views {
-			if view.Candidate.ID == candidateID && len(view.ConflictIDs) != 0 {
+		markConflicts(states)
+		for _, state := range states {
+			if state.Candidate.ID == candidateID && len(state.ConflictIDs) != 0 {
 				return result, userErrorf("candidate_conflict: candidate overlaps another applied candidate; reject the conflicting candidate first")
 			}
 		}
@@ -294,12 +294,50 @@ func (s *Service) Decide(ctx context.Context, candidateID string, request Decisi
 	return result, err
 }
 
+type candidateState struct {
+	Candidate   Candidate
+	Outcome     string
+	Replacement string
+	Automatic   bool
+	ConflictIDs []string
+}
+
+func (s *Service) candidateStates(ctx context.Context, runID string) ([]candidateState, []store.CandidateDecisionRecord, error) {
+	candidates, err := s.store.ProofreadCandidates(ctx, runID)
+	if err != nil {
+		return nil, nil, err
+	}
+	decisions, err := s.store.CandidateDecisions(ctx, runID)
+	if err != nil {
+		return nil, nil, err
+	}
+	latest := make(map[string]store.CandidateDecisionRecord)
+	for _, decision := range decisions {
+		latest[decision.CandidateID] = decision
+	}
+	states := make([]candidateState, 0, len(candidates))
+	for _, candidate := range candidates {
+		automatic := candidate.FirstConfidence == "high" && candidate.Verification == "high" && candidate.FirstReplacement == candidate.VerifiedReplacement
+		state := candidateState{Candidate: candidateFromStore(candidate), Automatic: automatic, Outcome: "pending"}
+		if decision, ok := latest[candidate.ID]; ok {
+			state.Outcome = map[string]string{"accept": "accepted", "reject": "rejected", "modify": "modified"}[decision.Decision]
+			state.Replacement = decision.Replacement
+		} else if automatic {
+			state.Outcome = "automatic"
+			state.Replacement = candidate.FirstReplacement
+		}
+		states = append(states, state)
+	}
+	return states, decisions, nil
+}
+
 func (s *Service) candidateViews(ctx context.Context, run store.ProofreadRunRecord) ([]CandidateView, error) {
-	candidates, err := s.store.ProofreadCandidates(ctx, run.ID)
+	states, decisions, err := s.candidateStates(ctx, run.ID)
 	if err != nil {
 		return nil, err
 	}
-	decisions, err := s.store.CandidateDecisions(ctx, run.ID)
+	markConflicts(states)
+	contexts, err := s.candidateContexts(run)
 	if err != nil {
 		return nil, err
 	}
@@ -307,29 +345,15 @@ func (s *Service) candidateViews(ctx context.Context, run store.ProofreadRunReco
 	for _, decision := range decisions {
 		history[decision.CandidateID] = append(history[decision.CandidateID], decisionFromStore(decision))
 	}
-	contexts, err := s.candidateContexts(run)
-	if err != nil {
-		return nil, err
+	views := make([]CandidateView, 0, len(states))
+	for _, state := range states {
+		views = append(views, CandidateView{
+			Candidate: state.Candidate, Outcome: state.Outcome, Replacement: state.Replacement,
+			Automatic: state.Automatic, ConflictIDs: state.ConflictIDs,
+			Context: contexts[state.Candidate.ID], Location: locationLabel(state.Candidate.LocationJSON),
+			History: history[state.Candidate.ID],
+		})
 	}
-	views := make([]CandidateView, 0, len(candidates))
-	for _, candidate := range candidates {
-		automatic := candidate.FirstConfidence == "high" && candidate.Verification == "high" && candidate.FirstReplacement == candidate.VerifiedReplacement
-		view := CandidateView{Candidate: candidateFromStore(candidate), Context: contexts[candidate.ID], Location: locationLabel(candidate.LocationJSON), Automatic: automatic, History: history[candidate.ID]}
-		if len(view.History) == 0 {
-			if automatic {
-				view.Outcome = "automatic"
-				view.Replacement = candidate.FirstReplacement
-			} else {
-				view.Outcome = "pending"
-			}
-		} else {
-			latest := view.History[len(view.History)-1]
-			view.Outcome = map[string]string{"accept": "accepted", "reject": "rejected", "modify": "modified"}[latest.Decision]
-			view.Replacement = latest.Replacement
-		}
-		views = append(views, view)
-	}
-	markConflicts(views)
 	return views, nil
 }
 
@@ -353,23 +377,23 @@ func (s *Service) candidateContexts(run store.ProofreadRunRecord) (map[string]st
 	return contexts, nil
 }
 
-func markConflicts(views []CandidateView) {
-	for index := range views {
-		views[index].ConflictIDs = nil
+func markConflicts(states []candidateState) {
+	for index := range states {
+		states[index].ConflictIDs = nil
 	}
-	for left := 0; left < len(views); left++ {
-		if !applies(views[left].Outcome) {
+	for left := 0; left < len(states); left++ {
+		if !applies(states[left].Outcome) {
 			continue
 		}
-		for right := left + 1; right < len(views); right++ {
-			if applies(views[right].Outcome) && candidatesConflict(views[left].Candidate, views[right].Candidate) {
-				views[left].ConflictIDs = append(views[left].ConflictIDs, views[right].Candidate.ID)
-				views[right].ConflictIDs = append(views[right].ConflictIDs, views[left].Candidate.ID)
+		for right := left + 1; right < len(states); right++ {
+			if applies(states[right].Outcome) && candidatesConflict(states[left].Candidate, states[right].Candidate) {
+				states[left].ConflictIDs = append(states[left].ConflictIDs, states[right].Candidate.ID)
+				states[right].ConflictIDs = append(states[right].ConflictIDs, states[left].Candidate.ID)
 			}
 		}
 	}
-	for index := range views {
-		sort.Strings(views[index].ConflictIDs)
+	for index := range states {
+		sort.Strings(states[index].ConflictIDs)
 	}
 }
 

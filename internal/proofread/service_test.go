@@ -55,6 +55,52 @@ func TestDecisionsAreAppendOnlyAndLatestDecisionWins(t *testing.T) {
 	}
 }
 
+func TestDecisionsAndRevisionSnapshotDoNotLoadDisplayContext(t *testing.T) {
+	service, bookID, runID := newReviewService(t, []store.ProofreadCandidateRecord{
+		reviewRecord("candidate", 0, 2, "review", "review", "错", "正"),
+	})
+	ctx := context.Background()
+	run, ok, err := service.store.ProofreadRun(ctx, runID)
+	if err != nil || !ok {
+		t.Fatalf("run = %v, %v", ok, err)
+	}
+	statePath, err := service.store.ResolveRel(run.EngineStateRelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(statePath, "candidates.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	for _, decision := range []DecisionRequest{
+		{Decision: "accept"}, {Decision: "modify", Replacement: "更正"},
+	} {
+		if _, err := service.Decide(ctx, "candidate", decision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revision, err := service.CreateRevision(ctx, runID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Decide(ctx, "candidate", DecisionRequest{Decision: "reject"}); err != nil {
+		t.Fatal(err)
+	}
+	persisted, ok, err := service.tasks.Get(ctx, revision.ID)
+	if err != nil || !ok {
+		t.Fatalf("revision task = %v, %v", ok, err)
+	}
+	var params RevisionParameters
+	if err := json.Unmarshal([]byte(persisted.ParametersJSON), &params); err != nil {
+		t.Fatal(err)
+	}
+	if params.HasUnresolved || len(params.Decisions) != 1 || params.Decisions[0].Outcome != "apply_modified" || params.Decisions[0].Replacement != "更正" {
+		t.Fatalf("frozen revision decisions = %#v", params.Decisions)
+	}
+	if _, _, err := service.Review(ctx, bookID, runID, ReviewQuery{}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("review must report missing display context: %v", err)
+	}
+}
+
 func TestConcurrentConflictingAcceptsCannotBothApply(t *testing.T) {
 	service, _, runID := newReviewService(t, []store.ProofreadCandidateRecord{
 		reviewRecord("left", 0, 4, "review", "review", "甲", "甲改"),
