@@ -684,6 +684,27 @@ func TestTXTPreviewUsesSubmittedParameters(t *testing.T) {
 	}
 }
 
+func TestBookDetailShowsNestedEPUBTOC(t *testing.T) {
+	handler, service, _, _ := newHTTPTestHandler(t)
+	data := epubArchiveForHTTP(t, map[string]string{
+		"META-INF/container.xml": `<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+		"book.opf":               `<package xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest><spine><itemref idref="c"/></spine></package>`,
+		"c.xhtml":                `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1 id="one">正文</h1><p id="two">内容</p><p id="three">内容</p></body></html>`,
+		"nav.xhtml":              `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c.xhtml#one">第一层</a><ol><li><a href="c.xhtml#two">第二层</a><ol><li><a href="c.xhtml#three">第三层 &amp; 附注</a></li></ol></li></ol></li></ol></nav></body></html>`,
+	})
+	result, err := service.Import(context.Background(), library.ImportRequest{Filename: "nested.epub", Reader: bytes.NewReader(data)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := httptest.NewRecorder()
+	handler.WebMux().ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/books/"+result.Book.ID, nil))
+	for _, want := range []string{"EPUB compatibility: passed", "第一层 — c.xhtml#one", "第二层 — c.xhtml#two", "第三层 &amp; 附注 — c.xhtml#three"} {
+		if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), want) {
+			t.Fatalf("EPUB detail missing %q (status %d)", want, page.Code)
+		}
+	}
+}
+
 func TestIncompatibleEPUBShowsStructuredReportAndBlocksGeneration(t *testing.T) {
 	handler, service, _, _ := newHTTPTestHandler(t)
 	data := epubArchiveForHTTP(t, map[string]string{

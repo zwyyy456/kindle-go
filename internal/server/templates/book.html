@@ -54,7 +54,7 @@
   <p>Title: {{.Metadata.Title}} · Author: {{.Metadata.Author}} · Language: {{.Metadata.Language}}</p>
   {{if .Cover.ImageHref}}<p>Cover: {{.Cover.ImageHref}}</p>{{end}}
   <h3>Spine</h3><ul>{{range .Spine}}<li>{{.Href}} — {{.MediaType}} {{if .Title}}— {{.Title}}{{end}}</li>{{else}}<li>No readable spine items.</li>{{end}}</ul>
-  <h3>Table of contents</h3><ul>{{range .TOC}}<li>{{.Title}} — {{.Href}}</li>{{else}}<li>No table of contents.</li>{{end}}</ul>
+  <h3>Table of contents</h3>{{if .TOC}}{{template "epub-toc" .TOC}}{{else}}<p>No table of contents.</p>{{end}}
   <h3>Resources</h3><ul>{{range .Resources}}<li>{{.Href}} — {{.MediaType}} — {{.Size}} bytes {{if not .Exists}}(missing){{end}}</li>{{end}}</ul>
   {{if .Issues}}<h3>Blocking issues</h3><ul>{{range .Issues}}<li class="error"><strong>{{.Code}}</strong> [{{.Stage}}] {{.Message}}{{if .Document}} — document: {{.Document}}{{end}}{{if .Resource}} — resource: {{.Resource}}{{end}}</li>{{end}}</ul>{{end}}
   {{end}}
@@ -78,3 +78,7 @@
   </details>
 </body>
 </html>
+
+{{define "epub-toc"}}
+<ul>{{range .}}<li>{{.Title}} — {{.Href}}{{if .Children}}{{template "epub-toc" .Children}}{{end}}</li>{{end}}</ul>
+{{end}}
