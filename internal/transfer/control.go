@@ -42,25 +42,16 @@ type authorizedURL struct {
 }
 
 type objectBackend interface {
-	PresignPut(ctx requestContext, objectID string, size int64, contentType, sha256 string, expires time.Time) (authorizedURL, error)
-	PresignGet(ctx requestContext, objectID, filename string, expires time.Time) (authorizedURL, error)
-	Head(ctx requestContext, objectID string) (objectInfo, error)
-	Delete(ctx requestContext, objectID string) error
+	PresignPut(ctx context.Context, objectID string, size int64, contentType, sha256 string, expires time.Time) (authorizedURL, error)
+	PresignGet(ctx context.Context, objectID, filename string, expires time.Time) (authorizedURL, error)
+	Head(ctx context.Context, objectID string) (objectInfo, error)
+	Delete(ctx context.Context, objectID string) error
 }
 
 type objectInfo struct {
 	Size   int64
 	ETag   string
 	SHA256 string
-}
-
-// requestContext is deliberately the small context interface used by storage
-// adapters, which keeps fake adapters simple in tests.
-type requestContext interface {
-	Done() <-chan struct{}
-	Err() error
-	Value(any) any
-	Deadline() (time.Time, bool)
 }
 
 func (s *controlServer) handleTransfers(w http.ResponseWriter, r *http.Request) {

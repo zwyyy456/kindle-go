@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -46,7 +47,7 @@ func newR2Backend(endpoint, bucket, accessKey, secretKey string) (*r2Backend, er
 	}, nil
 }
 
-func (b *r2Backend) PresignPut(_ requestContext, objectID string, _ int64, contentType, sha string, expires time.Time) (authorizedURL, error) {
+func (b *r2Backend) PresignPut(_ context.Context, objectID string, _ int64, contentType, sha string, expires time.Time) (authorizedURL, error) {
 	headers := map[string]string{
 		"content-type":      contentType,
 		"x-amz-meta-sha256": sha,
@@ -73,7 +74,7 @@ func (b *r2Backend) PresignPut(_ requestContext, objectID string, _ int64, conte
 	}, nil
 }
 
-func (b *r2Backend) PresignGet(_ requestContext, objectID, filename string, expires time.Time) (authorizedURL, error) {
+func (b *r2Backend) PresignGet(_ context.Context, objectID, filename string, expires time.Time) (authorizedURL, error) {
 	query := url.Values{}
 	query.Set("response-content-disposition", `attachment; filename="`+safeDownloadFilename(filename)+`"`)
 	target, err := b.presign(http.MethodGet, objectID, nil, query, expires)
@@ -83,7 +84,7 @@ func (b *r2Backend) PresignGet(_ requestContext, objectID, filename string, expi
 	return authorizedURL{URL: target, Method: http.MethodGet}, nil
 }
 
-func (b *r2Backend) Head(ctx requestContext, objectID string) (objectInfo, error) {
+func (b *r2Backend) Head(ctx context.Context, objectID string) (objectInfo, error) {
 	response, err := b.signedRequest(ctx, http.MethodHead, objectID)
 	if err != nil {
 		return objectInfo{}, err
@@ -102,7 +103,7 @@ func (b *r2Backend) Head(ctx requestContext, objectID string) (objectInfo, error
 	}, nil
 }
 
-func (b *r2Backend) Delete(ctx requestContext, objectID string) error {
+func (b *r2Backend) Delete(ctx context.Context, objectID string) error {
 	response, err := b.signedRequest(ctx, http.MethodDelete, objectID)
 	if err != nil {
 		return err
@@ -159,7 +160,7 @@ func (b *r2Backend) presign(method, objectID string, headers map[string]string, 
 	return target.String(), nil
 }
 
-func (b *r2Backend) signedRequest(ctx requestContext, method, objectID string) (*http.Response, error) {
+func (b *r2Backend) signedRequest(ctx context.Context, method, objectID string) (*http.Response, error) {
 	now := b.currentTime().UTC()
 	target := b.objectURL(objectID)
 	emptyHash := hashHex(nil)
@@ -178,7 +179,7 @@ func (b *r2Backend) signedRequest(ctx requestContext, method, objectID string) (
 	}, "\n")
 	authorization := "AWS4-HMAC-SHA256 Credential=" + b.accessKey + "/" + scope +
 		", SignedHeaders=" + signedHeaders + ", Signature=" + hex.EncodeToString(b.sign(date, stringToSign))
-	request, err := http.NewRequestWithContext(contextAdapter{ctx}, method, target.String(), bytes.NewReader(nil))
+	request, err := http.NewRequestWithContext(ctx, method, target.String(), bytes.NewReader(nil))
 	if err != nil {
 		return nil, err
 	}
@@ -264,10 +265,6 @@ func hmacSHA256(key []byte, value string) []byte {
 	_, _ = mac.Write([]byte(value))
 	return mac.Sum(nil)
 }
-
-// contextAdapter bridges the intentionally small adapter interface back to the
-// standard request context without forcing fakes to import context.
-type contextAdapter struct{ requestContext }
 
 type r2Error struct {
 	Code    string `xml:"Code"`

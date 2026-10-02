@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -29,18 +30,18 @@ func (h handlerRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 	return recorder.Result(), nil
 }
 
-func (f *fakeObjectBackend) PresignPut(_ requestContext, objectID string, _ int64, _, _ string, _ time.Time) (authorizedURL, error) {
+func (f *fakeObjectBackend) PresignPut(_ context.Context, objectID string, _ int64, _, _ string, _ time.Time) (authorizedURL, error) {
 	f.put = authorizedURL{URL: "https://r2.example/" + objectID, Method: http.MethodPut}
 	return f.put, nil
 }
-func (f *fakeObjectBackend) PresignGet(_ requestContext, objectID, _ string, _ time.Time) (authorizedURL, error) {
+func (f *fakeObjectBackend) PresignGet(_ context.Context, objectID, _ string, _ time.Time) (authorizedURL, error) {
 	f.get = authorizedURL{URL: "https://r2.example/" + objectID, Method: http.MethodGet}
 	return f.get, nil
 }
-func (f *fakeObjectBackend) Head(_ requestContext, _ string) (objectInfo, error) {
+func (f *fakeObjectBackend) Head(_ context.Context, _ string) (objectInfo, error) {
 	return f.info, nil
 }
-func (f *fakeObjectBackend) Delete(_ requestContext, objectID string) error {
+func (f *fakeObjectBackend) Delete(_ context.Context, objectID string) error {
 	f.deleted = objectID
 	return nil
 }
