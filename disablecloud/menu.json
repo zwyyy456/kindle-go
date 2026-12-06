@@ -17,6 +17,20 @@
           "action": "./restore-5.15.1.sh",
           "exitmenu": true,
           "refresh": false
+        },
+        {
+          "name": "Apply PW5 5.16.8 CloudClosure Patch",
+          "priority": 5,
+          "action": "./apply-kpw5-5.16.8.sh",
+          "exitmenu": true,
+          "refresh": false
+        },
+        {
+          "name": "Restore PW5 5.16.8 CloudClosure Patch",
+          "priority": 6,
+          "action": "./restore-kpw5-5.16.8.sh",
+          "exitmenu": true,
+          "refresh": false
         }
       ]
     }
