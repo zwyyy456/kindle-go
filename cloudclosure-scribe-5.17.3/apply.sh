@@ -1,0 +1,50 @@
+#!/bin/sh
+
+LOG=/mnt/us/cloudclosure-scribe-5.17.3.log
+TARGET=/app/KPPMainApp/js/KPPMainApp.js.hbc
+OFFSET=1911351
+
+{
+  date
+  echo "CloudClosure Scribe 2024 5.17.3 apply"
+
+  if [ ! -f "$TARGET" ]; then
+    echo "ERROR: target file not found: $TARGET"
+    eips 0 0 "CloudClosure: target missing" 2>/dev/null || true
+    exit 1
+  fi
+
+  current="$(dd if="$TARGET" bs=1 skip="$OFFSET" count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')"
+  echo "Current byte at $OFFSET: $current"
+
+  if [ "$current" = "7b" ]; then
+    echo "Already patched"
+    eips 0 0 "CloudClosure: already patched" 2>/dev/null || true
+    exit 0
+  fi
+
+  if [ "$current" != "8a" ]; then
+    echo "ERROR: firmware mismatch; expected 8a, got $current"
+    eips 0 0 "CloudClosure: firmware mismatch" 2>/dev/null || true
+    exit 1
+  fi
+
+  mntroot rw
+  printf '\173' | dd of="$TARGET" bs=1 seek="$OFFSET" count=1 conv=notrunc
+  sync
+  mntroot ro
+
+  patched="$(dd if="$TARGET" bs=1 skip="$OFFSET" count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')"
+  echo "Patched byte: $patched"
+
+  if [ "$patched" != "7b" ]; then
+    echo "ERROR: patch verification failed"
+    eips 0 0 "CloudClosure: verify failed" 2>/dev/null || true
+    exit 1
+  fi
+
+  echo "Patch applied; rebooting"
+  eips 0 0 "CloudClosure: patched, rebooting" 2>/dev/null || true
+  sync
+  reboot
+} >> "$LOG" 2>&1

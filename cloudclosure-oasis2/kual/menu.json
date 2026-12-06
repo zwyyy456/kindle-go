@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "name": "Cloud popup Oasis2 5.16.2.1.1",
+      "priority": 0,
+      "items": [
+        {
+          "name": "Disable Cloud popup",
+          "priority": 1,
+          "action": "sh ./patch.sh apply",
+          "exitmenu": true,
+          "refresh": false
+        },
+        {
+          "name": "Restore original",
+          "priority": 2,
+          "action": "sh ./patch.sh restore",
+          "exitmenu": true,
+          "refresh": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "name": "CloudClosure - Scribe 5.17.3",
+      "priority": 0,
+      "items": [
+        {
+          "name": "Apply patch",
+          "priority": 1,
+          "action": "./apply.sh",
+          "exitmenu": true,
+          "refresh": false
+        },
+        {
+          "name": "Restore original",
+          "priority": 2,
+          "action": "./restore.sh",
+          "exitmenu": true,
+          "refresh": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension>
+  <information>
+    <name>Cloud popup PW6 5.20.1</name>
+    <version>1.0</version>
+    <author>Codex</author>
+    <id>cloudclosure-kpw6-5.20.1</id>
+  </information>
+  <menus>
+    <menu type="json" dynamic="true">menu.json</menu>
+  </menus>
+</extension>
