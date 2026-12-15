@@ -180,7 +180,7 @@ const installHtml = `<!DOCTYPE html>
 
   <div class="card">
     <h2>1. 精简离线版（推荐 KPW1 / KPW5 通用，${liteBm.length} 字节）</h2>
-    <p class="tip">完全离线运行，支持字体切换（系统字体）、字号 12-28pt、加粗、行距、段距、边距、首行缩进、去空行、去划线、智能分页、触控翻页、每 N 页全刷。</p>
+    <p class="tip">完全离线运行，支持字体切换（系统字体）、字号 12-28pt、加粗、行距、段距、边距、段首缩进、去空行、去划线、智能分页、触控翻页、每 N 页全刷。</p>
     <a class="bm-link" href="${escapeHtmlAttr(liteBm)}">微信读书美化(精简版)</a>
     <textarea readonly onclick="this.select()">${escapeHtmlAttr(liteBm)}</textarea>
   </div>

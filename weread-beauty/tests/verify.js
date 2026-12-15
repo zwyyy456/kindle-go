@@ -119,6 +119,7 @@ function createFakeDom(mode) {
       clicked: 0,
       click() { this.clicked++; },
       getAttribute(k) { return this.attrs[k] || null; },
+      removeAttribute(k) { delete this.attrs[k]; },
       setAttribute(k, v) {
         this.attrs[k] = String(v);
         if (k === 'id') { this.id = String(v); elementsById[this.id] = this; }
@@ -201,7 +202,7 @@ function createFakeDom(mode) {
     chap.appendChild(h1);
     for (let i = 0; i < 20; i++) {
       const p = makeEl('p', {
-        text: i === 3 ? '   ' : ('这是测试段落第 ' + (i + 1) + ' 段，用于验证行边界分页、首行缩进、段间距与空行折叠功能。'),
+        text: i === 3 ? '   ' : ('这是测试段落第 ' + (i + 1) + ' 段，用于验证行边界分页、段首缩进、段间距与空行折叠功能。'),
         offsetTop: 50 + i * 90,
         offsetHeight: 80
       });
@@ -295,6 +296,264 @@ function run() {
 
   assert(liteBm.length <= 10000, `Lite bookmarklet unexpectedly large: ${liteBm.length}`);
   console.log(`  [PASS] Bookmarklet sizes -> lite: ${liteBm.length}B, full: ${fullBm.length}B`);
+
+  // The ink reader builds absolutely positioned glyphs inside a scoped font
+  // container. It can be empty at startup, before the first chapter renders.
+  for (const [version, code] of [['full', decodedFull], ['lite', decodedLite]]) {
+    const {win, doc, listeners} = createFakeDom('dom');
+    function append(parent, id) {
+      const node = doc.createElement('div');
+      node.id = id;
+      parent.appendChild(node);
+      return node;
+    }
+    const scroll = append(doc.body, 'readerPageScroll');
+    const bar = append(scroll, 'readerToolBar');
+    append(bar, 'readerToolBar_font');
+    const content = append(scroll, 'readerContent');
+    const glyphs = append(content, 'readerContentRenderContainer');
+    glyphs.className = 'readerContentRenderContainer randomFont';
+    vm.runInNewContext(code, win);
+    const glyph = append(glyphs, 'sample');
+    glyph.className = 'wr_abs';
+    glyph.textContent = '字';
+    assert.strictEqual(content.parentNode, scroll);
+    assert.strictEqual(glyphs.parentNode, content);
+    assert(!doc.getElementById('wb-viewport') && !doc.getElementById('wb-vp'));
+    assert.strictEqual(bar.children.length, 2);
+    if (version === 'full') {
+      const api = win.__WB_KINDLE_BEAUTY__;
+      assert.strictEqual(api.getState().mode, 'native');
+      listeners.click({clientX: 500, target: glyph});
+      assert.strictEqual(api.getState().panelOpen, false);
+      doc.getElementById('wb-native-action').onclick();
+      const panel = doc.getElementById('wb-root').innerHTML;
+      assert(!panel.includes('wb-native-font') && !panel.includes('调整字号'));
+      assert(!panel.includes('wb-act-fonts') && !panel.includes('wb-act-repag'));
+      assert(!doc.getElementById('wb-reader-style').textContent.includes('font-family'));
+    } else {
+      bar.children[1].onclick();
+      assert(!listeners.click, 'Lite must not intercept native page turns');
+      assert(!doc.getElementById('wb-s').textContent.includes('font-family'));
+    }
+  }
+  console.log('  [PASS] Native ink renderer keeps its glyphs, controls and page turns');
+
+  // The prepared font must only affect the ink glyph layer. An unavailable
+  // saved choice must fall back to the page rather than another local font.
+  for (const selected of ['文楷', 'Removed']) {
+    const {win, doc} = createFakeDom('dom');
+    const container = doc.createElement('div');
+    container.id = 'readerContentRenderContainer';
+    doc.body.appendChild(container);
+    win.__WB_INK_FONTS__ = [{name: '文楷', url: '/__wb__/ink-fonts/%E6%96%87%E6%A5%B7.woff?v=42'}];
+    win.localStorage.setItem('wb_ink_font_v1', selected);
+    const requested = [];
+    doc.fonts = {load(family) { requested.push(family); return {then(done) { done([{}]); }}; }};
+    vm.runInNewContext(coreCode, win);
+    assert.deepStrictEqual(requested, selected === '文楷' ? ['16px WBInk0'] : []);
+    const css = doc.getElementById('wb-reader-style').textContent;
+    assert.strictEqual(css.includes('#readerContentRenderContainer.randomFont .wr_abs'), selected === '文楷');
+    assert.strictEqual(css.includes('WBInk0, fzys, sans-serif'), selected === '文楷');
+    assert(doc.getElementById('wb-ink-fonts').textContent.includes('format("woff")'));
+    win.__WB_KINDLE_BEAUTY__.openPanel();
+    assert(doc.getElementById('wb-root').innerHTML.includes('文楷'));
+  }
+  console.log('  [PASS] Native ink font selection, persistence and missing-font fallback');
+
+  for (const selected of ['@STSong', '@STKai', '@STHeiti', '黑体', '文楷']) {
+    const {win, doc} = createFakeDom('dom');
+    const layer = doc.createElement('div');
+    layer.id = 'readerContentRenderContainer';
+    layer.className = 'randomFont';
+    const content = doc.createElement('div');
+    content.id = 'readerContent';
+    doc.body.appendChild(content);
+    content.appendChild(layer);
+    const nativeSwap = content.replaceChild = function (next, prev) {
+      assert.strictEqual(next.children[0].getAttribute('data-wb-glyph'), '丁', 'prepare before inserting');
+      this.removeChild(prev);
+      this.appendChild(next);
+      return prev;
+    };
+    const glyph = doc.createElement('span');
+    glyph.className = 'wr_abs';
+    glyph.textContent = '一';
+    layer.appendChild(glyph);
+    let repaint;
+    win.MutationObserver = function (fn) {
+      this.observe = el => { assert.strictEqual(el, content); repaint = fn; };
+      this.disconnect = () => { repaint = null; };
+    };
+    win.__WB_INK_SYSTEM__ = '丁一' + '字'.repeat(0x5200 - 2);
+    win.__WB_INK_FONTS__ = [{name: '黑体', url: '/__wb__/ink-fonts/hei.woff?v=42'},
+                            {name: '文楷', url: '/__wb__/ink-fonts/wen.woff?v=42'}];
+    win.localStorage.setItem('wb_ink_font_v1', selected);
+    const original = doc.createElement('span');
+    let reloads = 0;
+    win.location.reload = () => { reloads++; };
+    const finish = doc.createElement('span');
+    finish.id = 'wb-act-close';
+    doc.body.appendChild(finish);
+    original.id = 'wb-ink--1';
+    doc.body.appendChild(original);
+    vm.runInNewContext(decodedFull, win);
+    win.__WB_KINDLE_BEAUTY__.openPanel();
+    const panel = doc.getElementById('wb-root').innerHTML;
+    for (const text of ['宋体', '楷体', '黑体', '文楷', '段首缩进', '关闭美化', '字重', '边距', '行距']) { assert(panel.includes(text)); }
+    assert(!panel.includes('代理字体') && !panel.includes('使用设备字体'));
+    assert(!panel.includes('font-family:') && !panel.includes('保留微信读书分页'));
+    const css = doc.getElementById('wb-reader-style');
+    assert.strictEqual((panel.match(/黑体/g) || []).length, 1);
+    assert(!panel.includes('首行缩进') && !panel.includes('调整字号') && !panel.includes('扩展'));
+    assert(css.textContent.includes('randomFont p,') && css.textContent.includes('randomFont .wr_abs{font-family:'));
+    assert(css.textContent.includes('white-space:nowrap'));
+    if (selected === '文楷') {
+      assert(css.textContent.includes('WBInk3') && !repaint);
+    } else {
+      const family = selected === '黑体' ? 'STHeiti' : selected.slice(1);
+      assert(css.textContent.includes('font-family:' + family + ','));
+      assert.strictEqual(glyph.textContent, '一');
+      assert.strictEqual(glyph.getAttribute('data-wb-glyph'), '丁');
+      glyph.textContent = '丁';
+      repaint();
+      assert.strictEqual(glyph.getAttribute('data-wb-glyph'), '一');
+      const next = doc.createElement('div');
+      next.id = layer.id;
+      const newGlyph = doc.createElement('span');
+      newGlyph.className = 'wr_abs';
+      newGlyph.textContent = '一';
+      next.appendChild(newGlyph);
+      assert.strictEqual(content.replaceChild(next, layer), layer);
+      assert.strictEqual(newGlyph.textContent, '一');
+      repaint([{target:content, addedNodes:[next]}]);
+      original.onclick();
+      assert.strictEqual(content.replaceChild, nativeSwap);
+      assert(!repaint && !newGlyph.getAttribute('data-wb-glyph'));
+      assert(!css.textContent.includes('visibility:hidden'));
+      assert.strictEqual(glyph.textContent, '丁');
+      assert.strictEqual(win.localStorage.getItem('wb_ink_font_v1'), selected);
+      assert(doc.getElementById('wb-root').innerHTML.includes('应用排版'));
+      assert.strictEqual(reloads, 0);
+      finish.onclick();
+      assert.strictEqual(reloads, 1);
+      assert.strictEqual(win.localStorage.getItem('wb_ink_font_v1'), '');
+    }
+  }
+  console.log('  [PASS] Device faces, proxy names, glyph redraw and reset');
+
+  {
+    const {win, doc} = createFakeDom('dom');
+    let reloads = 0;
+    win.location.reload = () => { reloads++; };
+    const setting = 'wb_kindle_cfg_v1';
+    win.localStorage.setItem(setting, JSON.stringify({bold:true}));
+    const nodes = {};
+    for (const id of ['readerContentRenderContainer', 'readerToolBar', 'wb-act-close', 'wb-ink-disable',
+                      'wb-inkLine-inc', 'wb-inkMargin-dec', 'wb-inkWeight-inc', 'wb-ink-indent',
+                      'wb-inkParagraph-dec', 'wb-fullscreen']) {
+      const el = doc.createElement('div');
+      el.id = id;
+      doc.body.appendChild(el);
+      nodes[id] = el;
+    }
+    nodes.readerToolBar.style.paddingBottom = '60px';
+    let navigationUI;
+    doc.fullscreenEnabled = true;
+    doc.documentElement.requestFullscreen = options => { navigationUI = options.navigationUI; };
+    doc.exitFullscreen = () => {};
+
+    vm.runInNewContext(coreCode, win);
+    const css = () => doc.getElementById('wb-reader-style').textContent;
+    const saved = () => JSON.parse(win.localStorage.getItem(setting));
+    assert(css().includes('stroke:0.4px') && css().includes('bottom:-60px'));
+    doc.getElementById('wb-native-action').onclick();
+    nodes['wb-fullscreen'].onclick();
+    assert.strictEqual(navigationUI, 'hide');
+    nodes['wb-inkWeight-inc'].onclick();
+    assert(css().includes('stroke:0.6px') && saved().inkWeight === 3);
+    nodes['wb-ink-indent'].onclick();
+    assert(doc.getElementById('wb-root').innerHTML.includes('应用排版'));
+    nodes['wb-inkParagraph-dec'].onclick();
+    assert(!css().includes('text-indent') && !css().includes('margin-bottom'));
+    nodes['wb-inkLine-inc'].onclick();
+    nodes['wb-inkMargin-dec'].onclick();
+    assert(doc.getElementById('wb-root').innerHTML.includes('应用排版'));
+    assert(!css().includes('line-height') && reloads === 0);
+    nodes['wb-act-close'].onclick();
+    assert(saved().inkParagraph === 8 && saved().inkIndent === true);
+    assert(saved().inkLine === 16 && saved().inkMargin === 8 && reloads === 1);
+    delete win.__WB_KINDLE_BEAUTY__;
+    vm.runInNewContext(coreCode, win);
+    assert(css().includes('line-height:1.6') && css().includes('left:8pt') && css().includes('right:8pt'));
+    assert(css().includes('p:not(:last-child){margin-bottom:0.8em'));
+    assert(css().includes('#readerContentRenderContainer p{text-indent:2em'));
+    assert(css().includes('#assist_contentPadding{width:8pt'));
+    doc.getElementById('wb-native-action').onclick();
+    nodes['wb-ink-disable'].onclick();
+    assert(!saved().enabled && saved().inkWeight === 3 && saved().inkMargin === 8 && reloads === 2);
+  }
+  console.log('  [PASS] Native weight migration, draft spacing, pagination and disable');
+
+  // The outer reader can supply the font that makes an encoded chapter legible.
+  for (const [version, code] of [['full', decodedFull], ['lite', decodedLite]]) {
+    for (const usePageFont of [true, false]) {
+      const { win, doc } = createFakeDom('dom');
+      const content = doc.querySelector('.readerChapterContent');
+      const reader = doc.createElement('section');
+      doc.body.appendChild(reader);
+      reader.appendChild(content);
+      win.location.pathname = '/reader';
+      doc.fonts = [{ family: '"ChapterFace"' }];
+      win.getComputedStyle = () => ({
+        fontFamily: usePageFont ? 'ChapterFace, serif' : 'serif',
+        display: 'block', visibility: 'visible', lineHeight: '32px'
+      });
+      win.localStorage.setItem('wb_kindle_cfg_v1', JSON.stringify({fontId: 'sys-song'}));
+      win.localStorage.setItem('wb_kindle_lite_v1', JSON.stringify({fi: 1}));
+      vm.runInNewContext(code, win);
+      const full = version === 'full';
+      const vp = doc.getElementById(full ? 'wb-viewport' : 'wb-vp');
+      assert.strictEqual(vp.parentNode, doc.body, 'Avoid clipping inside transformed reader ancestors');
+      const css = doc.getElementById(full ? 'wb-reader-style' : 'wb-s').textContent;
+      assert.strictEqual(css.includes('STSong'), !usePageFont);
+      if (usePageFont) assert.strictEqual(content.parentNode.style.fontFamily, 'ChapterFace, serif');
+      if (full) {
+        const api = win.__WB_KINDLE_BEAUTY__;
+        api.openPanel();
+        const panel = doc.getElementById('wb-root');
+        assert.strictEqual(panel.innerHTML.includes('wb-act-fonts'), !usePageFont);
+        assert(!panel.innerHTML.includes('wb-fullscreen'));
+        doc.fullscreenEnabled = true;
+        doc.documentElement.requestFullscreen = doc.exitFullscreen = () => {};
+        api.openPanel();
+        assert(panel.innerHTML.includes('wb-fullscreen'));
+      }
+    }
+  }
+  // A selector tied to the original reader can disappear when pagination moves
+  // the chapter. The ink edition must retain it even before font registration.
+  const ink = createFakeDom('dom');
+  const chapter = ink.doc.querySelector('.readerChapterContent');
+  const paragraph = chapter.querySelector('p');
+  ink.doc.fonts = [{family: 'UnrelatedFace'}];
+  ink.win.getComputedStyle = (node) => ({
+    fontFamily: node === paragraph && chapter.parentNode === ink.doc.body ? 'InkFace' : 'serif'
+  });
+  ink.win.localStorage.setItem('wb_kindle_cfg_v1', JSON.stringify({fontId: 'sys-song'}));
+  vm.runInNewContext(decodedFull, ink.win);
+  assert.strictEqual(paragraph.style.fontFamily, 'InkFace');
+  assert(!ink.doc.getElementById('wb-reader-style').textContent.includes('STSong'));
+
+  const empty = createFakeDom('dom');
+  const zeroHeight = empty.doc.querySelector('.readerChapterContent');
+  zeroHeight.offsetHeight = 0;
+  vm.runInNewContext(decodedFull, empty.win);
+  assert.strictEqual(zeroHeight.parentNode, empty.doc.body);
+  assert.strictEqual(empty.doc.getElementById('wb-viewport'), null);
+  assert.strictEqual(empty.win.localStorage.getItem('wb_kindle_cfg_v1'), null);
+
+  console.log('  [PASS] Chapter fonts, user fonts and fullscreen capability');
 
   // Simulated DOM test: E-Ink HTML DOM mode
   const domEnv = createFakeDom('dom');

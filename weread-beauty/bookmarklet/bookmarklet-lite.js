@@ -10,7 +10,7 @@
     ['\u539f\u7248', ''],
     ['\u5b8b\u4f53', 'STSong,Songti SC,SimSun,serif'],
     ['\u9ed1\u4f53', 'STHeiti,PingFang SC,sans-serif'],
-    ['\u6977\u4f53', 'STKaiti,Kaiti SC,KaiTi,serif']
+    ['\u6977\u4f53', 'STKai,STKaiti,Kaiti SC,KaiTi,serif']
   ];
   var c = { on: 1, fi: 0, fs: 16, b: 0, ls: 14, ps: 6, ind: 1, nb: 0, mx: 8, my: 6, ul: 1, rf: 5 };
   try {
@@ -18,6 +18,27 @@
     for (var k in sv) { if (c.hasOwnProperty(k)) c[k] = sv[k]; }
   } catch (e) {}
   var st = { open: 0, el: null, par: null, sib: null, vp: null, stg: null, pgs: [0], pi: 0, tc: 0, cv: 0 };
+
+  // Keep the native renderer, page controls and scoped glyph font together.
+  if (D.getElementById('readerContentRenderContainer') || D.getElementById('readerPageScroll')) {
+    var bar = D.getElementById('readerToolBar');
+    if (!bar) return;
+    var bold = D.createElement('span');
+    bold.className = 'readerToolBar_catalog';
+    var inkBold = function() {
+      bold.textContent = c.b ? '\u5e38\u89c4' : '\u52a0\u7c97';
+      css('wb-s', c.b ? '#readerContentRenderContainer .wr_abs{-webkit-text-stroke:0.4px currentColor}' : '');
+    };
+    W[K] = bold.onclick = function(e) {
+      if (e) e.stopPropagation();
+      c.b = c.b ? 0 : 1;
+      save();
+      inkBold();
+    };
+    bar.appendChild(bold);
+    inkBold();
+    return;
+  }
 
   function save() { try { W.localStorage.setItem(S, JSON.stringify(c)); } catch (e) {} }
   function cl(v, a, b) { return v < a ? a : (v > b ? b : v); }
@@ -58,9 +79,19 @@
     for (var i = 0; i < sels.length; i++) { var b = D.querySelector(sels[i]); if (b) { b.click(); return 1; } }
     return 0;
   }
+  function keepFont(el) {
+    var ink = /\/wrwebsimplenjlogic\//.test(W.location.pathname);
+    if (ink) return true;
+    if (!D.fonts || !D.fonts.forEach || !W.getComputedStyle) return false;
+    var family = W.getComputedStyle(el.querySelector('p') || el).fontFamily || '';
+    D.fonts.forEach(function(f) {
+      if (family.indexOf(f.family.replace(/['"]/g,'')) >= 0) ink = true;
+    });
+    return ink;
+  }
   function paint() {
     if (!c.on) { css('wb-s', ''); return; }
-    var ff = F[c.fi] && F[c.fi][1] ? 'font-family:' + F[c.fi][1] + '!important;' : '';
+    var ff = !st.keep && F[c.fi] && F[c.fi][1] ? 'font-family:' + F[c.fi][1] + '!important;' : '';
     var lh = (1.2 + c.ls * 0.05).toFixed(2);
     var t = 'html,body{background:#fff!important;color:#000!important;margin:0!important;padding:0!important}' +
       '.readerTopBar,.readerControls,.readerFooter,.readerContentHeader,#renderTargetWatermark{display:none!important}' +
@@ -117,7 +148,7 @@
     var p = D.getElementById('wb-p');
     if (!p) { p = D.createElement('div'); p.id = 'wb-p'; D.body.appendChild(p); }
     p.innerHTML =
-      '<div class=r><b>\u6392\u7248</b> ' + B('fi', '\u5b57\u4f53:' + F[c.fi][0]) + B('b', '\u52a0\u7c97:' + (c.b ? '\u5f00' : '\u5173')) + B('x', '\u5173\u95ed') + '</div>' +
+      '<div class=r><b>\u6392\u7248</b> ' + (st.keep ? '\u539f\u7248\u5b57\u4f53' : B('fi', '\u5b57\u4f53:' + F[c.fi][0])) + B('b', '\u52a0\u7c97:' + (c.b ? '\u5f00' : '\u5173')) + B('x', '\u5173\u95ed') + '</div>' +
       '<div class=r>\u5b57\u53f7' + B('fs-', '-') + '<b>' + c.fs + '</b>' + B('fs+', '+') +
       ' \u884c\u8ddd' + B('ls-', '-') + '<b>' + c.ls + '</b>' + B('ls+', '+') +
       ' \u6bb5\u8ddd' + B('ps-', '-') + '<b>' + c.ps + '</b>' + B('ps+', '+') + '</div>' +
@@ -168,9 +199,11 @@
     st.cv = !!D.querySelector('.wr_canvasContainer canvas');
     st.el = st.cv ? null : findDom();
     if (!st.cv && st.el) {
+      st.keep = keepFont(st.el);
       st.par = st.el.parentNode; st.sib = st.el.nextSibling;
       st.vp = D.createElement('div'); st.vp.id = 'wb-vp';
       st.stg = D.createElement('div'); st.stg.id = 'wb-stg';
+      if (st.keep && W.getComputedStyle) st.stg.style.fontFamily = W.getComputedStyle(st.el.querySelector('p') || st.el).fontFamily || '';
       st.stg.appendChild(st.el); st.vp.appendChild(st.stg); D.body.appendChild(st.vp);
     }
     var ft = D.getElementById('wb-ft');

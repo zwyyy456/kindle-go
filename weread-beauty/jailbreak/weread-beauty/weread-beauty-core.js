@@ -35,6 +35,11 @@
     fontName: '\u539f\u7248\u5b57\u4f53',
     fontSize: 16,          // 12 - 28 pt
     bold: false,
+    inkWeight: 0,          // 0 - 5 steps of 0.2 CSS px
+    inkLine: 15,           // tenths of an em
+    inkParagraph: 10,      // tenths of an em, site default 1em
+    inkIndent: false,      // leave the original paragraph layout by default
+    inkMargin: 10,         // shared by text bounds and native page breaks, pt
     lineSpacing: 14,       // 0 - 30  -> line-height = 1.20 + val * 0.05
     paraSpacing: 6,        // 0 - 30  -> margin-bottom = val * 2 pt
     indent: true,          // first-line 2em indent
@@ -50,13 +55,13 @@
     { id: 'original', name: '\u539f\u7248\u5b57\u4f53', css: '', local: false },
     { id: 'sys-song', name: '\u5b8b\u4f53 (Songti)', css: '"STSong", "Songti SC", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif', local: false },
     { id: 'sys-hei', name: '\u9ed1\u4f53 (Heiti)', css: '"STHeiti", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif', local: false },
-    { id: 'sys-kai', name: '\u6977\u4f53 (Kaiti)', css: '"STKaiti", "Kaiti SC", "KaiTi", "BiauKai", "LXGW WenKai", serif', local: false },
+    { id: 'sys-kai', name: '\u6977\u4f53 (Kaiti)', css: '"STKai", "STKaiti", "Kaiti SC", "KaiTi", "BiauKai", "LXGW WenKai", serif', local: false },
     { id: 'sys-yuan', name: '\u5706\u4f53 (Yuanti)', css: '"STYuanti", "Yuanti SC", "YouYuan", "Hiragino Maru Gothic ProN", sans-serif', local: false }
   ];
 
   var state = {
     cfg: cloneObj(DEFAULT_CFG),
-    mode: 'other', // 'dom' | 'canvas' | 'login' | 'shelf' | 'other'
+    mode: 'other', // 'native' | 'dom' | 'canvas' | 'login' | 'shelf' | 'other'
     fonts: SYSTEM_FONTS.slice(0),
     localFontCount: 0,
     fontPage: 0,
@@ -64,6 +69,8 @@
     panelOpen: false,
     panelView: 'main', // 'main' | 'margin' | 'fonts'
     contentEl: null,
+    keepPageFont: false,
+    restoredFonts: [],
     contentWrapperEl: null,
     originalParent: null,
     originalNextSibling: null,
@@ -233,6 +240,11 @@
     c.enabled = c.enabled !== false;
     c.fontSize = clamp(c.fontSize, 12, 28);
     c.bold = !!c.bold;
+    c.inkWeight = clamp(raw && raw.inkWeight == null && c.bold ? 2 : c.inkWeight, 0, 5);
+    c.inkLine = clamp(c.inkLine, 12, 22);
+    c.inkParagraph = clamp(c.inkParagraph, 0, 30);
+    c.inkIndent = c.inkIndent === true;
+    c.inkMargin = clamp(c.inkMargin, 2, 28);
     c.lineSpacing = clamp(c.lineSpacing, 0, 30);
     c.paraSpacing = clamp(c.paraSpacing, 0, 30);
     c.indent = !!c.indent;
@@ -319,6 +331,184 @@
   }
 
   // --- Fonts ---
+
+  // Some chapters use a downloaded font whose glyphs differ from system fonts.
+  // Inspect the original cascade before mounting or applying a saved preference.
+  function requiresPageFont(root) {
+    var ink = /\/wrwebsimplenjlogic\//.test(win.location.pathname);
+    if (ink) { return true; }
+    if (!doc.fonts || !doc.fonts.forEach || !win.getComputedStyle) {
+      return false;
+    }
+    var families = [];
+    doc.fonts.forEach(function (face) {
+      if (face.family && face.family.indexOf('WBLocalFont_') < 0) {
+        families.push(face.family.replace(/['"]/g, '').toLowerCase());
+      }
+    });
+    if (!families.length) {
+      return false;
+    }
+    var sample = root.querySelector('p, li, blockquote') || root;
+    var nodes = [root, sample, sample.querySelector('span'), root.querySelector('h1, h2, h3')];
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i]) {
+        var fonts = (win.getComputedStyle(nodes[i]).fontFamily || '').replace(/['"]/g, '').toLowerCase().split(/\s*,\s*/);
+        for (var j = 0; j < fonts.length; j++) {
+          if (families.indexOf(fonts[j]) >= 0) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  // The ink edition positions each glyph. Only change the font on that layer;
+  // ordinary Unicode fonts would display different characters in the same slots.
+  var inkTable = win.__WB_INK_SYSTEM__ || '';
+  var inkFonts = [];
+  var inkObserver = null;
+  var inkContainer = null;
+  if (inkTable.length === 0x5200 && win.MutationObserver) {
+    inkFonts.push(
+      {name: '\u5b8b\u4f53', system: 'STSong', css: 'STSong, Songti SC, serif'},
+      {name: '\u6977\u4f53', system: 'STKai', css: 'STKai, STKaiti, Kaiti SC, serif'},
+      {name: '\u9ed1\u4f53', system: 'STHeiti', css: 'STHeiti, Heiti SC, sans-serif'}
+    );
+  }
+  var inkKey = 'wb_ink_font_v1';
+  var inkIndex = -1;
+  // Preview changes paint immediately, but the page still uses the saved face's widths.
+  var savedInkIndex = -1;
+
+  function initInkFonts() {
+    var css = '', selected = '';
+    try { selected = win.localStorage.getItem(inkKey); } catch (e) {}
+    var local = win.__WB_INK_FONTS__ || [];
+    var devices = inkFonts.length;
+    var i;
+    for (i = 0; i < devices; i++) {
+      var device = inkFonts[i];
+      // A previously selected extension may now be supplied by the device.
+      if (selected === '@' + device.system || selected === device.name) { inkIndex = i; }
+    }
+    for (var n = 0; n < local.length; n++) {
+      var f = local[n];
+      for (i = 0; i < devices; i++) {
+        if (inkFonts[i].name === f.name) { break; }
+      }
+      if (i < devices) { continue; }
+      if (!/^\/__wb__\/ink-fonts\/[a-zA-Z0-9_%.-]+\.woff\?v=\d+$/.test(f.url)) { continue; }
+      i = inkFonts.length;
+      inkFonts.push(f);
+      css += '@font-face{font-family:WBInk' + i + ';src:url("' + f.url + '") format("woff");font-display:block;}';
+      if (f.name === selected) { inkIndex = i; }
+    }
+    savedInkIndex = inkIndex;
+    if (css) { setStyleEl('wb-ink-fonts', css); }
+  }
+
+  // Keep the site's measured text nodes and hit boxes intact. Only paint the
+  // visible glyph with a system face, at the original absolute position.
+  function paintSystemGlyphs(layer) {
+    var nodes = layer.querySelectorAll('.wr_abs');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.children.length) { continue; }
+      var text = el.textContent || '';
+      if (!/[\u4e00-\u9fff]/.test(text)) {
+        el.removeAttribute('data-wb-glyph');
+        continue;
+      }
+      var label = text.replace(/[\u4e00-\u9fff]/g, function (ch) {
+        return inkTable.charAt(ch.charCodeAt(0) - 0x4e00);
+      });
+      if (el.getAttribute('data-wb-glyph') !== label) { el.setAttribute('data-wb-glyph', label); }
+    }
+  }
+
+  // WeRead builds each new page off-screen and swaps the complete layer.
+  // Prepare it before insertion, without changing DOM methods on other nodes.
+  var releaseInkSwap = null;
+  function prepareInkSwap(parent) {
+    if (!parent || !parent.replaceChild) { return; }
+    var replace = parent.replaceChild;
+    var own = Object.prototype.hasOwnProperty.call(parent, 'replaceChild');
+    function swap(next, previous) {
+      if (previous && previous.id === 'readerContentRenderContainer' && next && next.id === previous.id) {
+        paintSystemGlyphs(next);
+        var result = replace.call(this, next, previous);
+        inkContainer = next;
+        return result;
+      }
+      return replace.call(this, next, previous);
+    }
+    parent.replaceChild = swap;
+    releaseInkSwap = function () {
+      if (parent.replaceChild !== swap) { return; }
+      if (own) { parent.replaceChild = replace; }
+      else { delete parent.replaceChild; }
+    };
+  }
+
+  function watchSystemGlyphs(container) {
+    if (inkContainer === container) { return; }
+    if (releaseInkSwap) { releaseInkSwap(); releaseInkSwap = null; }
+    if (inkObserver) {
+      inkObserver.disconnect();
+      inkObserver = null;
+      var old = inkContainer ? inkContainer.querySelectorAll('.wr_abs') : [];
+      for (var i = 0; i < old.length; i++) { old[i].removeAttribute('data-wb-glyph'); }
+    }
+    inkContainer = container;
+    if (container) {
+      paintSystemGlyphs(container);
+      var parent = doc.getElementById('readerContent');
+      prepareInkSwap(parent);
+      inkObserver = new win.MutationObserver(function (changes) {
+        var current = doc.getElementById('readerContentRenderContainer');
+        if (!current) { return; }
+        if (changes && changes.length === 1 && changes[0].target === parent &&
+            changes[0].addedNodes[0] === current && inkContainer === current) { return; }
+        inkContainer = current;
+        paintSystemGlyphs(current);
+      });
+      inkObserver.observe(parent || container, {subtree: true, childList: true, characterData: true});
+    }
+  }
+
+  function saveInkFont() {
+    savedInkIndex = inkIndex;
+    var face = inkFonts[inkIndex];
+    try {
+      win.localStorage.setItem(inkKey, !face ? '' : (face.system ? '@' + face.system : face.name));
+    } catch (e) {}
+  }
+
+  function chooseInkFont(index) {
+    inkIndex = index;
+    applyReaderStyles();
+    renderPanel();
+    loadInkFace(true);
+  }
+
+  function loadInkFace(notify) {
+    var index = inkIndex;
+    var face = inkFonts[index];
+    if (face && !face.system && doc.fonts && doc.fonts.load) {
+      var family = '16px WBInk' + index;
+      if (notify && doc.fonts.check && !doc.fonts.check(family)) { showToast('\u6b63\u5728\u52a0\u8f7d\u5b57\u4f53\u2026'); }
+      doc.fonts.load(family).then(function (faces) {
+        if (notify && inkIndex === index && faces.length) { showToast('\u5df2\u5207\u6362\u5230' + inkFonts[index].name); }
+      }, function () {
+        if (inkIndex !== index) { return; }
+        chooseInkFont(-1);
+        if (savedInkIndex === index) { saveInkFont(); }
+        showToast('\u5b57\u4f53\u52a0\u8f7d\u5931\u8d25\uff0c\u5df2\u6062\u590d\u539f\u7248\u5b57\u4f53');
+      });
+    }
+  }
 
   function getActiveFont() {
     var i;
@@ -434,6 +624,13 @@
       '#wb-toast { position:fixed; left:50%; top:18px; width:240px; margin-left:-120px; background:#000000; color:#ffffff; text-align:center; padding:8px 10px; font-size:13px; font-family:sans-serif; z-index:999995; display:none; border:1px solid #ffffff; }\n' +
       '#wb-root { position:fixed; left:0; right:0; bottom:0; z-index:99995; background:#ffffff; color:#000000; border-top:2px solid #000000; font-family:sans-serif; font-size:14px; line-height:1.4; -webkit-box-sizing:border-box; box-sizing:border-box; display:none; max-height:70%; overflow-y:auto; }\n' +
       '#wb-root * { -webkit-box-sizing:border-box; box-sizing:border-box; }\n' +
+      '#wb-root .wb-ink-head { position:sticky; top:0; z-index:1; }\n' +
+      '#wb-root .wb-ink-body .wb-btn { font-family:sans-serif; line-height:20px; vertical-align:middle; text-align:center; min-width:36px; padding:4px 7px; }\n' +
+      '#wb-root .wb-ink-body .wb-val { vertical-align:middle; min-width:62px; }\n' +
+      '#wb-root .wb-ink-body .wb-row-l { white-space:nowrap; width:1%; }\n' +
+      '#wb-root .wb-ink-body .wb-row { padding:5px 0; }\n' +
+      '#wb-root .wb-ink-body .wb-faces { white-space:normal; }\n' +
+      '#wb-root .wb-faces .wb-btn { margin-top:2px; margin-bottom:2px; min-width:46px; max-width:100%; word-break:break-all; }\n' +
       '.wb-head { display:table; width:100%; border-bottom:1px solid #000000; background:#f2f2f2; }\n' +
       '.wb-head-cell { display:table-cell; vertical-align:middle; padding:8px 10px; }\n' +
       '.wb-head-l { text-align:left; width:30%; }\n' +
@@ -461,6 +658,8 @@
 
   function applyReaderStyles() {
     var c = state.cfg;
+    var systemFace = state.mode === 'native' && c.enabled && inkFonts[inkIndex] && inkFonts[inkIndex].system;
+    watchSystemGlyphs(systemFace ? doc.getElementById('readerContentRenderContainer') : null);
     if (!c.enabled) {
       setStyleEl('wb-reader-style', '');
       removeClass(doc.documentElement, 'wb-active');
@@ -470,11 +669,61 @@
       return;
     }
 
+    if (state.mode === 'native') {
+      var nativeStyle = '';
+      // The expanded toolbar gets extra bottom padding after pagination. Move
+      // only that blank area out of view so it cannot cover the last lines.
+      var toolbar = doc.getElementById('readerToolBar');
+      var extra = toolbar && parseFloat(toolbar.style.paddingBottom);
+      if (extra > 0 && isFinite(extra)) {
+        nativeStyle += '#readerToolBar.readerToolBar_Expand{bottom:-' + extra + 'px !important;}';
+      }
+      if (c.inkWeight) {
+        nativeStyle += '#readerContentRenderContainer .wr_abs, #readerContentRenderContainer .wr_abs::before{' +
+          '-webkit-text-stroke:' + (c.inkWeight / 5) + 'px currentColor !important;}';
+      }
+      // The reader measures paragraphs once, before replacing them with
+      // positioned glyphs. Its padding ruler also controls vertical page breaks.
+      if (c.inkLine !== DEFAULT_CFG.inkLine) {
+        nativeStyle += '#readerContentRenderContainer,#readerContentRenderContainer p,' +
+          '#readerContentRenderContainer .wr_abs{line-height:' + (c.inkLine / 10) + ' !important;}';
+      }
+      if (c.inkParagraph !== DEFAULT_CFG.inkParagraph) {
+        nativeStyle += '#readerContentRenderContainer p:not(:last-child){margin-bottom:' +
+          (c.inkParagraph / 10) + 'em !important;}';
+      }
+      if (c.inkIndent) {
+        nativeStyle += '#readerContentRenderContainer p{text-indent:2em !important;}';
+      }
+      if (c.inkMargin !== DEFAULT_CFG.inkMargin) {
+        var inset = c.inkMargin + 'pt !important;';
+        nativeStyle += '#readerContent{left:' + inset + 'right:' + inset + '}' +
+          '#assist_contentPadding{width:' + inset + '}';
+      }
+      if (inkFonts[inkIndex]) {
+        // WeRead measures runs in paragraph flow before fixing their positions.
+        // Keep Latin, digits and punctuation in the same face in both passes.
+        var layer = '#readerContentRenderContainer.randomFont ';
+        var family = systemFace ? inkFonts[inkIndex].css : 'WBInk' + inkIndex + ', fzys, sans-serif';
+        nativeStyle += layer + 'p,' + layer + 'p span,' + layer + '.wr_abs' +
+          '{font-family:' + family + ' !important;}' +
+          layer + '.wr_abs{white-space:nowrap !important;text-align:center !important;}';
+        if (systemFace) {
+          var target = layer + '.wr_abs[data-wb-glyph]';
+          nativeStyle += target + '{visibility:hidden !important;}' +
+            target + '::before{content:attr(data-wb-glyph);position:absolute;left:0;top:0;width:100%;' +
+            'visibility:visible;pointer-events:none;font-family:inherit !important;}';
+        }
+      }
+      setStyleEl('wb-reader-style', nativeStyle);
+      return;
+    }
+
     addClass(doc.documentElement, 'wb-active');
     addClass(doc.body, 'wb-active');
 
     var activeFont = getActiveFont();
-    var fontRule = activeFont && activeFont.css ? ('font-family:' + activeFont.css + ' !important;') : '';
+    var fontRule = !state.keepPageFont && activeFont && activeFont.css ? ('font-family:' + activeFont.css + ' !important;') : '';
     var weightRule = c.bold ? 'font-weight:700 !important;' : '';
     var lineHeight = (1.2 + c.lineSpacing * 0.05).toFixed(2);
     var paraMarginPt = (c.paraSpacing * 1.2).toFixed(1);
@@ -563,7 +812,7 @@
     var candidates = doc.querySelectorAll('article, main, section, div');
     for (i = 0; i < candidates.length; i++) {
       var node = candidates[i];
-      if (isInsideWb(node)) {
+      if (node === state.viewportEl || node === state.clipEl || node === state.stageEl || isInsideWb(node)) {
         continue;
       }
       var ps = node.getElementsByTagName('p');
@@ -593,6 +842,13 @@
       return 'shelf';
     }
 
+    // WeRead positions individual glyphs and scopes their font to #readerPage.
+    // The render container may still be empty while the chapter is loading.
+    if (doc.getElementById('readerContentRenderContainer') ||
+        (doc.getElementById('readerPageScroll') && doc.getElementById('readerToolBar_font'))) {
+      return 'native';
+    }
+
     // Check desktop Canvas reader
     var canvasWrap = doc.querySelector('.wr_canvasContainer canvas');
     if (canvasWrap) {
@@ -606,6 +862,9 @@
     // Check HTML DOM reader
     var domEl = findBestDomContent();
     if (domEl) {
+      if (domEl !== state.contentEl || !state.viewportEl) {
+        state.keepPageFont = requiresPageFont(domEl);
+      }
       state.contentEl = domEl;
       return 'dom';
     }
@@ -713,6 +972,7 @@
       vp.style.overflow = 'hidden';
       vp.style.background = '#ffffff';
       vp.style.zIndex = '50';
+      // A transformed or clipped reader ancestor can hide a fixed viewport.
       doc.body.appendChild(vp);
     }
 
@@ -735,8 +995,29 @@
       clip.appendChild(stage);
     }
 
+    // Preserve inherited fonts independently of the reader's layout containers.
+    var fonts = [];
+    var i;
+    if (state.keepPageFont && win.getComputedStyle) {
+      stage.style.fontFamily = win.getComputedStyle(state.contentEl).fontFamily || '';
+      var nodes = state.contentEl.querySelectorAll('p, span, li, blockquote, h1, h2, h3, h4');
+      for (i = 0; i < nodes.length; i++) {
+        fonts.push({ node: nodes[i], family: win.getComputedStyle(nodes[i]).fontFamily });
+      }
+    }
     addClass(state.contentEl, 'wb-prose-root');
     stage.appendChild(state.contentEl);
+    for (i = 0; i < fonts.length; i++) {
+      var item = fonts[i];
+      if (item.family && win.getComputedStyle(item.node).fontFamily !== item.family) {
+        item.original = item.node.style.fontFamily;
+        state.restoredFonts.push(item);
+      }
+    }
+    for (i = 0; i < state.restoredFonts.length; i++) {
+      var restore = state.restoredFonts[i];
+      restore.node.style.fontFamily = restore.family;
+    }
 
     state.viewportEl = vp;
     state.clipEl = clip;
@@ -744,6 +1025,13 @@
   }
 
   function unmountDomViewport() {
+    for (var i = 0; i < state.restoredFonts.length; i++) {
+      var item = state.restoredFonts[i];
+      if (item.node.style.fontFamily === item.family) {
+        item.node.style.fontFamily = item.original;
+      }
+    }
+    state.restoredFonts = [];
     try {
       if (state.contentEl && state.originalParent) {
         removeClass(state.contentEl, 'wb-prose-root');
@@ -759,6 +1047,8 @@
         state.viewportEl.parentNode.removeChild(state.viewportEl);
       }
     } catch (e2) {}
+    state.originalParent = null;
+    state.originalNextSibling = null;
     state.viewportEl = null;
     state.clipEl = null;
     state.stageEl = null;
@@ -1057,7 +1347,7 @@
 
   function openNativeCatalog() {
     closePanel();
-    var el = doc.querySelector('button.readerControls_item.catalog, [title="\u76ee\u5f55"], .catalog_btn, #catalogBtn') || findNativeButtonByText(['\u76ee\u5f55']);
+    var el = doc.getElementById('readerToolBar_catalog') || doc.querySelector('button.readerControls_item.catalog, [title="\u76ee\u5f55"], .catalog_btn, #catalogBtn') || findNativeButtonByText(['\u76ee\u5f55']);
     if (el) {
       try {
         el.click();
@@ -1132,6 +1422,29 @@
 
   function updateFooter() {
     var fab = doc.getElementById('wb-fab');
+    if (state.mode === 'native') {
+      var toolbar = doc.getElementById('readerToolBar');
+      fab = doc.getElementById('wb-native-action');
+      if (!fab) {
+        fab = doc.createElement('span');
+        fab.id = 'wb-native-action';
+      }
+      var parent = toolbar || doc.body;
+      if (fab.parentNode !== parent) { parent.appendChild(fab); }
+      fab.className = toolbar ? 'readerToolBar_catalog' : '';
+      fab.style.cssText = toolbar ? 'font-weight:bold;' : 'position:fixed;bottom:8px;right:8px;background:white;z-index:99991;';
+      fab.textContent = state.cfg.enabled ? '\u6392\u7248' : '\u7f8e\u5316';
+      bindAction(fab, function () {
+        if (!state.cfg.enabled) {
+          state.cfg.enabled = true;
+          saveSettings();
+          if (savedInkIndex >= 0 || inkLayoutChanged(state.cfg, DEFAULT_CFG)) { win.location.reload(); return; }
+          applyAll(false);
+        }
+        togglePanel();
+      });
+      return;
+    }
     if (!state.cfg.enabled) {
       if (state.footerEl) {
         state.footerEl.style.display = 'none';
@@ -1218,6 +1531,11 @@
 
   function closePanel() {
     state.panelOpen = false;
+    if (inkDraft && inkIndex !== savedInkIndex) {
+      inkIndex = savedInkIndex;
+      applyReaderStyles();
+    }
+    inkDraft = null;
     var root = doc.getElementById('wb-root');
     if (root) {
       root.style.display = 'none';
@@ -1258,8 +1576,129 @@
     renderPanel();
   }
 
+  function inFullscreen() {
+    return doc.fullscreenElement || doc.webkitFullscreenElement;
+  }
+
+  function toggleFullscreen() {
+    var el = doc.documentElement;
+    function failed() { showToast('\u6d4f\u89c8\u5668\u672a\u5141\u8bb8\u5168\u5c4f'); }
+    try {
+      var result;
+      if (inFullscreen()) {
+        result = (doc.exitFullscreen || doc.webkitExitFullscreen).call(doc);
+      } else if (el.requestFullscreen) {
+        result = el.requestFullscreen({navigationUI: 'hide'});
+      } else {
+        result = el.webkitRequestFullscreen();
+      }
+      if (result && result.then) {
+        result.then(null, failed);
+      }
+    } catch (err) {
+      failed();
+    }
+  }
+
+  var inkDraft = null;
+
+  function inkLayoutChanged(a, b) {
+    return a.inkLine !== b.inkLine || a.inkMargin !== b.inkMargin ||
+      a.inkParagraph !== b.inkParagraph || a.inkIndent !== b.inkIndent;
+  }
+
+  function renderInkPanel(root) {
+    var cfg = state.cfg;
+    if (!inkDraft) {
+      inkDraft = {inkLine: cfg.inkLine, inkMargin: cfg.inkMargin,
+        inkParagraph: cfg.inkParagraph, inkIndent: cfg.inkIndent};
+    }
+    var changed = inkIndex !== savedInkIndex || inkLayoutChanged(inkDraft, cfg);
+    var handlers = {};
+    function button(id, label, active, fn) {
+      handlers[id] = function () {
+        if (changed && (id === 'fullscreen' || id === 'act-refresh-now')) {
+          showToast('\u8bf7\u5148\u70b9\u5de6\u4e0a\u89d2\u201c\u5e94\u7528\u6392\u7248\u201d');
+          return;
+        }
+        fn();
+      };
+      return '<span class="wb-btn' + (active ? ' wb-btn-dark' : '') + '" id="wb-' + id + '">' + escapeHtml(label) + '</span>';
+    }
+    function row(label, controls, extra) {
+      return '<div class="wb-row"><div class="wb-row-l">' + label + '</div><div class="wb-row-r ' +
+        (extra || '') + '">' + controls + '</div></div>';
+    }
+    function stepper(label, key, text, step, min, max) {
+      function adjust(delta) {
+        if (key === 'inkWeight') {
+          updateSetting(key, cfg.inkWeight + delta, false);
+        } else {
+          inkDraft[key] = clamp(inkDraft[key] + delta, min, max);
+          renderPanel();
+        }
+      }
+      return row(label, button(key + '-dec', '\u2212', false, function () { adjust(-step); }) +
+        '<span class="wb-val">' + text + '</span>' +
+        button(key + '-inc', '+', false, function () { adjust(step); }));
+    }
+    function faceButton(index) {
+      var face = inkFonts[index];
+      var label = face ? face.name : '\u539f\u7248';
+      return button('ink-' + index, label, index === inkIndex, function () { chooseInkFont(index); });
+    }
+    function finish() {
+      if (!changed) { closePanel(); return; }
+      if (inkIndex !== savedInkIndex) { saveInkFont(); }
+      state.cfg = mergeObj(cfg, inkDraft);
+      saveSettings();
+      closePanel();
+      win.location.reload();
+    }
+    function disable() {
+      cfg.enabled = false;
+      saveSettings();
+      closePanel();
+      if (savedInkIndex >= 0 || inkLayoutChanged(state.cfg, DEFAULT_CFG)) { win.location.reload(); return; }
+      applyReaderStyles();
+      updateFooter();
+    }
+
+    var html = '<div class="wb-head wb-ink-head"><div class="wb-head-cell wb-head-l">' +
+      button('act-close', changed ? '\u5e94\u7528\u6392\u7248' : '\u5b8c\u6210', changed, finish) +
+      '</div><div class="wb-head-cell wb-head-c">\u6392\u7248\u8bbe\u7f6e</div><div class="wb-head-cell wb-head-r">' +
+      button('ink-disable', '\u5173\u95ed\u7f8e\u5316', false, disable) + '</div></div><div class="wb-body wb-ink-body">';
+    if (inkFonts.length) {
+      var faces = faceButton(-1);
+      for (var i = 0; i < inkFonts.length; i++) { faces += faceButton(i); }
+      html += row('\u5b57\u4f53', faces, 'wb-faces');
+    }
+    html += stepper('\u5b57\u91cd', 'inkWeight', cfg.inkWeight, 1, 0, 5);
+    html += stepper('\u884c\u8ddd', 'inkLine', (inkDraft.inkLine / 10).toFixed(1) + ' \u500d', 1, 12, 22);
+    html += stepper('\u6bb5\u95f4\u8ddd', 'inkParagraph', (inkDraft.inkParagraph / 10).toFixed(1) + ' \u5b57', 2, 0, 30);
+    html += row('\u6bb5\u9996\u7f29\u8fdb', button('ink-flush', '\u539f\u7248', !inkDraft.inkIndent, function () {
+      inkDraft.inkIndent = false;
+      renderPanel();
+    }) + button('ink-indent', '\u4e24\u683c', inkDraft.inkIndent, function () {
+      inkDraft.inkIndent = true;
+      renderPanel();
+    }));
+    html += stepper('\u8fb9\u8ddd', 'inkMargin', inkDraft.inkMargin + ' pt', 2, 2, 28);
+    var tools = button('act-refresh-now', '\u5168\u5237', false, function () { closePanel(); triggerFullRefresh(true); });
+    if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
+        (doc.webkitFullscreenEnabled && doc.documentElement.webkitRequestFullscreen && doc.webkitExitFullscreen)) {
+      tools += button('fullscreen', inFullscreen() ? '\u9000\u51fa\u5168\u5c4f' : '\u5168\u5c4f', false, toggleFullscreen);
+    }
+    html += row('\u663e\u793a', tools);
+    root.innerHTML = html + '</div>';
+    for (var key in handlers) {
+      if (handlers.hasOwnProperty(key)) { bindAction(doc.getElementById('wb-' + key), handlers[key]); }
+    }
+  }
+
   function renderPanel() {
     var root = ensurePanel();
+    if (state.mode === 'native') { renderInkPanel(root); return; }
     var c = state.cfg;
     var activeFont = getActiveFont();
     var html = '';
@@ -1278,20 +1717,31 @@
         html += '<div class="wb-bar"><div class="wb-bar-cell"><span class="wb-btn wb-btn-dark" id="wb-act-eink">\u5207\u6362\u5230\u58a8\u6c34\u5c4f\u7248 (ink.weread.qq.com)</span></div></div>';
       }
 
-      html += '<div class="wb-row"><div class="wb-row-l">\u6b63\u6587\u5b57\u4f53</div><div class="wb-row-r"><span class="wb-btn" id="wb-act-fonts">' + escapeHtml(activeFont.name) + ' &gt;</span></div></div>';
-
-      html += '<div class="wb-row"><div class="wb-row-l">\u6b63\u6587\u5b57\u53f7 (12-28pt)</div><div class="wb-row-r"><span class="wb-btn" id="wb-fs-dec">-</span><span class="wb-val">' + c.fontSize + '</span><span class="wb-btn" id="wb-fs-inc">+</span></div></div>';
+      if (state.mode === 'dom' && state.keepPageFont) {
+        html += '<div class="wb-note">\u6b63\u6587\u6cbf\u7528\u5fae\u4fe1\u8bfb\u4e66\u5b57\u4f53\uff0c\u907f\u514d\u9519\u5b57\u3002\u5b57\u53f7\u548c\u884c\u8ddd\u4ecd\u53ef\u8c03\u6574\u3002</div>';
+      } else {
+        html += '<div class="wb-row"><div class="wb-row-l">\u6b63\u6587\u5b57\u4f53</div><div class="wb-row-r"><span class="wb-btn" id="wb-act-fonts">' + escapeHtml(activeFont.name) + ' &gt;</span></div></div>';
+      }
+      if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
+          (doc.webkitFullscreenEnabled && doc.documentElement.webkitRequestFullscreen && doc.webkitExitFullscreen)) {
+        html += '<div class="wb-row"><div class="wb-row-l">\u6d4f\u89c8\u5668\u663e\u793a</div><div class="wb-row-r"><span class="wb-btn" id="wb-fullscreen">' + (inFullscreen() ? '\u9000\u51fa\u5168\u5c4f' : '\u5168\u5c4f') + '</span></div></div>';
+      } else {
+        html += '<div class="wb-note">\u6b64\u6d4f\u89c8\u5668\u672a\u5f00\u653e\u7f51\u9875\u5168\u5c4f\uff0c\u5730\u5740\u680f\u7531\u7cfb\u7edf\u63a7\u5236\u3002</div>';
+      }
 
       html += '<div class="wb-row"><div class="wb-row-l">\u52a0\u7c97</div><div class="wb-row-r"><span class="wb-btn' + (c.bold ? ' wb-btn-dark' : '') + '" id="wb-act-bold">' + (c.bold ? '\u5f00' : '\u5173') + '</span></div></div>';
+      if (state.mode === 'dom' || state.mode === 'canvas') {
+        html += '<div class="wb-row"><div class="wb-row-l">\u6b63\u6587\u5b57\u53f7 (12-28pt)</div><div class="wb-row-r"><span class="wb-btn" id="wb-fs-dec">-</span><span class="wb-val">' + c.fontSize + '</span><span class="wb-btn" id="wb-fs-inc">+</span></div></div>';
 
-      html += '<div class="wb-row"><div class="wb-row-l">\u884c\u95f4\u8ddd</div><div class="wb-row-r"><span class="wb-btn" id="wb-ls-dec">-</span><span class="wb-val">' + c.lineSpacing + '</span><span class="wb-btn" id="wb-ls-inc">+</span></div></div>';
+        html += '<div class="wb-row"><div class="wb-row-l">\u884c\u95f4\u8ddd</div><div class="wb-row-r"><span class="wb-btn" id="wb-ls-dec">-</span><span class="wb-val">' + c.lineSpacing + '</span><span class="wb-btn" id="wb-ls-inc">+</span></div></div>';
 
-      html += '<div class="wb-row"><div class="wb-row-l">\u6bb5\u95f4\u8ddd</div><div class="wb-row-r"><span class="wb-btn" id="wb-ps-dec">-</span><span class="wb-val">' + c.paraSpacing + '</span><span class="wb-btn" id="wb-ps-inc">+</span></div></div>';
+        html += '<div class="wb-row"><div class="wb-row-l">\u6bb5\u95f4\u8ddd</div><div class="wb-row-r"><span class="wb-btn" id="wb-ps-dec">-</span><span class="wb-val">' + c.paraSpacing + '</span><span class="wb-btn" id="wb-ps-inc">+</span></div></div>';
 
-      html += '<div class="wb-row"><div class="wb-row-l">\u9996\u884c\u7f29\u8fdb / \u53bb\u9664\u7a7a\u884c</div><div class="wb-row-r">';
-      html += '<span class="wb-btn' + (c.indent ? ' wb-btn-dark' : '') + '" id="wb-act-indent">\u7f29\u8fdb:' + (c.indent ? '\u5f00' : '\u5173') + '</span>';
-      html += '<span class="wb-btn' + (c.removeBlank ? ' wb-btn-dark' : '') + '" id="wb-act-blank">\u53bb\u7a7a\u884c:' + (c.removeBlank ? '\u5f00' : '\u5173') + '</span>';
-      html += '</div></div>';
+        html += '<div class="wb-row"><div class="wb-row-l">\u6bb5\u9996\u7f29\u8fdb / \u53bb\u9664\u7a7a\u884c</div><div class="wb-row-r">';
+        html += '<span class="wb-btn' + (c.indent ? ' wb-btn-dark' : '') + '" id="wb-act-indent">\u7f29\u8fdb:' + (c.indent ? '\u5f00' : '\u5173') + '</span>';
+        html += '<span class="wb-btn' + (c.removeBlank ? ' wb-btn-dark' : '') + '" id="wb-act-blank">\u53bb\u7a7a\u884c:' + (c.removeBlank ? '\u5f00' : '\u5173') + '</span>';
+        html += '</div></div>';
+      }
 
       html += '<div class="wb-bar">';
       if (state.mode === 'dom') {
@@ -1306,6 +1756,7 @@
       root.innerHTML = html;
 
       bindAction(doc.getElementById('wb-act-close'), closePanel);
+      bindAction(doc.getElementById('wb-fullscreen'), toggleFullscreen);
       bindAction(doc.getElementById('wb-act-margin'), function () { openPanel('margin'); });
       bindAction(doc.getElementById('wb-act-fonts'), function () { openPanel('fonts'); });
       bindAction(doc.getElementById('wb-act-eink'), switchToEinkEdition);
@@ -1537,16 +1988,22 @@
   // --- Lifecycle & SPA Change Watcher ---
 
   function applyAll(keepRatio) {
-    lockViewport();
-    injectBaseUiCss();
-
     state.mode = detectMode();
+    if (state.mode !== 'native') { lockViewport(); }
+    injectBaseUiCss();
     extractChapterMeta();
     applyReaderStyles();
 
     if (state.mode === 'dom' && state.cfg.enabled) {
       mountDomViewport();
       computePagination(!!keepRatio);
+      if (!state.clipEl.offsetHeight || !state.contentEl.getBoundingClientRect().height) {
+        // Do not persist a failed layout or leave the reader on an empty screen.
+        state.cfg.enabled = false;
+        unmountDomViewport();
+        applyReaderStyles();
+        showToast('\u6392\u7248\u533a\u57df\u4e0d\u53ef\u89c1\uff0c\u5df2\u6062\u590d\u539f\u7248');
+      }
       state.lastTextSig = trimStr((state.contentEl.textContent || '').substring(0, 120));
     } else {
       unmountDomViewport();
@@ -1563,6 +2020,9 @@
       var curUrl = win.location.href;
       var changed = (curUrl !== state.lastUrl);
 
+      if (!changed && state.mode === 'native' && state.cfg.enabled && inkFonts[inkIndex] && inkFonts[inkIndex].system) {
+        watchSystemGlyphs(doc.getElementById('readerContentRenderContainer'));
+      }
       if (!changed && state.mode === 'dom' && state.contentEl) {
         var sig = trimStr((state.contentEl.textContent || '').substring(0, 120));
         if (sig && sig !== state.lastTextSig) {
@@ -1588,12 +2048,19 @@
   }
 
   function init() {
+    initInkFonts();
     loadSettings();
     loadLocalFonts();
 
     if (doc.addEventListener) {
       doc.addEventListener('click', onDocClick, false);
       doc.addEventListener('keydown', onKeyDown, false);
+      var fullscreenChanged = function () {
+        if (state.panelOpen) { closePanel(); }
+        if (state.mode === 'dom' && state.cfg.enabled) { computePagination(true); }
+      };
+      doc.addEventListener('fullscreenchange', fullscreenChanged, false);
+      doc.addEventListener('webkitfullscreenchange', fullscreenChanged, false);
       win.addEventListener('resize', function () {
         if (state.mode === 'dom' && state.cfg.enabled) {
           computePagination(true);
@@ -1602,6 +2069,13 @@
     }
 
     applyAll(false);
+    if (state.mode === 'native' && state.cfg.enabled) { loadInkFace(false); }
+    var toolbar = doc.getElementById('readerToolBar');
+    if (state.mode === 'native' && toolbar && win.MutationObserver) {
+      new win.MutationObserver(function () {
+        if (state.mode === 'native' && state.cfg.enabled) { applyReaderStyles(); }
+      }).observe(toolbar, {attributes: true, attributeFilter: ['style']});
+    }
     startWatcher();
   }
 

@@ -18,6 +18,7 @@ Features:
 
 import argparse
 import gzip
+import hashlib
 import http.server
 import json
 import os
@@ -116,6 +117,49 @@ def list_local_fonts(fonts_dir):
             "url": "/__wb__/fonts/" + urllib.parse.quote(fname),
         })
     return results
+
+
+def ink_fonts(fonts_dir):
+    # Only prepared web fonts belong on the positioned ink glyph layer.
+    directory = os.path.join(fonts_dir, "ink")
+    if not os.path.isdir(directory) or os.path.islink(directory):
+        return {}
+    files = {}
+    for name in sorted(os.listdir(directory)):
+        if not re.fullmatch(r"[\w -]{1,48}\.woff", name):
+            continue
+        path = os.path.join(directory, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        stat = os.stat(path)
+        if not 0 < stat.st_size <= 64 * 1024 * 1024:
+            continue
+        url = "/__wb__/ink-fonts/" + urllib.parse.quote(name) + "?v=" + str(stat.st_mtime_ns)
+        files[url] = (name[:-5], path)
+    return files
+
+
+def ink_preamble(fonts_dir):
+    faces = [{"name": value[0], "url": url} for url, value in ink_fonts(fonts_dir).items()]
+    preamble = ("window.__WB_INK_FONTS__=" + json.dumps(faces) + ";\n").encode("ascii")
+    directory = os.path.join(fonts_dir, "ink")
+    path = os.path.join(directory, "fzys-v1.table")
+    if not os.path.islink(directory) and not os.path.islink(path) and os.path.isfile(path):
+        with open(path, "rb") as src:
+            table = src.read(62977)
+        # Pin the generated table to the same reference as prepare_ink_font.py.
+        if hashlib.sha256(table).hexdigest() == "cc81d9e4a52e96f6da6cbd8e8cc25e90452bf8281e0f0ab45b3b48b1ef19cf3e":
+            preamble += b'window.__WB_INK_SYSTEM__="' + table + b'";\n'
+    return preamble
+
+
+def ink_font_data(fonts_dir, url):
+    item = ink_fonts(fonts_dir).get(url)
+    if not item:
+        return None
+    with open(item[1], "rb") as src:
+        data = src.read(64 * 1024 * 1024 + 1)
+    return data if data.startswith(b"wOFF") and len(data) <= 64 * 1024 * 1024 else None
 
 
 def rewrite_cookie_header(raw_cookie):
@@ -236,9 +280,17 @@ class WeReadProxyHandler(http.server.BaseHTTPRequestHandler):
                 with open(Config.core_js_path, "rb") as f:
                     core_bytes = f.read()
                 preamble = b'window.__WB_HAS_SERVER__=true;window.__WB_SERVER_PREFIX__="/__wb__";\n'
-                self.send_bytes(200, preamble + core_bytes, "application/javascript; charset=utf-8")
+                self.send_bytes(200, preamble + ink_preamble(Config.fonts_dir) + core_bytes, "application/javascript; charset=utf-8")
             except OSError as exc:
                 self.send_bytes(500, ("/* core.js missing: %s */" % exc).encode("utf-8"), "application/javascript; charset=utf-8")
+            return
+
+        if path.startswith("/__wb__/ink-fonts/"):
+            data = ink_font_data(Config.fonts_dir, self.path)
+            if data is None:
+                self.send_json(404, {"error": "font not found"})
+            else:
+                self.send_bytes(200, data, "font/woff", cache="private, max-age=86400")
             return
 
         if path == "/__wb__/fonts.json":
