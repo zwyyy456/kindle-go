@@ -14,7 +14,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 
-NAME = "cloudclosure-kpw6-5.20.1"
+VERSION = "5.20.1"
+NAME = f"cloudclosure-kpw6-{VERSION}"
 FIRMWARE = None
 PACKAGES = None
 
@@ -78,7 +79,7 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
             else:
                 self.assertFalse((destination / "extensions").exists())
                 self.launchers[variant] = {
-                    action: destination / "documents" / ("CloudPopup-PW6-5.20.1-" + label + ".sh")
+                    action: destination / "documents" / (f"CloudPopup-PW6-{VERSION}-" + label + ".sh")
                     for action, label in (("apply", "Disable"), ("restore", "Restore"))
                 }
             for path in set(self.launchers[variant].values()):
@@ -144,8 +145,8 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
     def test_failed_preparation_or_replacement_preserves_live_file(self):
         failures = (
             {"TEST_RW_FAILURE": "1"},
-            {"TEST_DD_FAILURE": "2"},  # First closure was staged; second fails.
-            {"TEST_DD_FAILURE": "3"},  # Both closures staged; footer fails.
+            # Each closure write and the final footer write must fail safely.
+            *({"TEST_DD_FAILURE": str(i)} for i in range(1, 4 if VERSION == "5.20.1" else 3)),
             {"TEST_DD_DROP_WRITE": "1"},  # dd succeeds but staged hash is wrong.
             {"TEST_MV_FAILURE": "1"},
         )
@@ -181,6 +182,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--firmware-directory", type=Path, required=True)
     parser.add_argument("--package-directory", type=Path, required=True)
+    parser.add_argument("--version", choices=("5.20.1", "5.18.1"), default="5.20.1")
     args, remaining = parser.parse_known_args()
+    VERSION = args.version
+    NAME = f"cloudclosure-kpw6-{VERSION}"
     FIRMWARE, PACKAGES = args.firmware_directory, args.package_directory
     unittest.main(argv=[__file__, *remaining])

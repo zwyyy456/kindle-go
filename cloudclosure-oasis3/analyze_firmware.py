@@ -1,4 +1,4 @@
-"""Analyze an extracted Oasis 3 5.18.2 HBC with Sighery/hbctool (version 84)."""
+"""Analyze an extracted Oasis 3 5.15.1 or 5.18.2 HBC with Sighery/hbctool (version 84)."""
 from pathlib import Path
 import argparse
 import gettext
@@ -11,6 +11,11 @@ from hbctool.hbc.hbc84.translator import operand_type
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('firmware_directory', type=Path)
 folder = parser.parse_args().firmware_directory
+build = (folder / 'version.txt').read_text().splitlines()[0]
+version = {
+    'System Software Version: 042-juno_1501_stinger_zelda-388929': '5.15.1',
+    'System Software Version: 025-juno_1802_stinger_zelda-443455': '5.18.2',
+}[build]
 original = (folder / 'KPPMainApp.js.hbc').read_bytes()
 bytecode = hbc.load(io.BytesIO(original))
 assert bytecode.getVersion() == 84
@@ -92,7 +97,7 @@ for p in patches:
 restored[-20:]=hashlib.sha1(restored[:-20]).digest()
 assert restored==original
 (folder/'KPPMainApp.js.hbc.patched').write_bytes(patched)
-result=dict(version='5.18.2',build=(folder/'version.txt').read_text().splitlines()[0],
+result=dict(version=version,build=build,
             file_size=len(original),function_count=len(headers),
             original_sha256=hashlib.sha256(original).hexdigest(),patched_sha256=hashlib.sha256(patched).hexdigest(),
             patches=patches,footer_offset=len(original)-20,

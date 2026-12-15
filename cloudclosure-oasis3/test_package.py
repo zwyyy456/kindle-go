@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 FIRMWARE = None
 PACKAGE = None
 FORMAT = "vera"
+VERSION = "5.18.2"
 
 
 class ScriptletTests(unittest.TestCase):
@@ -73,7 +74,7 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
             self.assertIsNone(archive.testzip())
             names = {"README.md"}
             if FORMAT == "kual":
-                prefix = "extensions/cloudclosure-oasis3-5.18.2/"
+                prefix = f"extensions/cloudclosure-oasis3-{VERSION}/"
                 config = ET.fromstring(archive.read(prefix + "config.xml"))
                 self.assertEqual(config.findtext("menus/menu"), "menu.json")
                 items = json.loads(archive.read(prefix + "menu.json"))["items"][0]["items"]
@@ -85,7 +86,7 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
                 names.update(prefix + name for name in ("config.xml", "menu.json", "patch.sh"))
             else:
                 for action, label in (("apply", "Disable"), ("restore", "Restore")):
-                    name = "documents/CloudPopup-Oasis3-5.18.2-" + label + ".sh"
+                    name = f"documents/CloudPopup-Oasis3-{VERSION}-" + label + ".sh"
                     names.add(name)
                     self.scripts[action] = archive.read(name).decode()
             self.assertEqual(set(archive.namelist()), names)
@@ -104,7 +105,7 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
         script = self.scripts[action]
         script = script.replace("TARGET=/app/KPPMainApp/js/KPPMainApp.js.hbc", "TARGET=" + str(self.target))
         script = script.replace("VERSION_FILE=/etc/version.txt", "VERSION_FILE=" + str(self.version_file))
-        script = script.replace("LOG=/mnt/us/cloudclosure-oasis3-5.18.2.log", "LOG=" + str(self.log))
+        script = script.replace(f"LOG=/mnt/us/cloudclosure-oasis3-{VERSION}.log", "LOG=" + str(self.log))
         script = script.replace("/bin/mount -o", str(self.bin / "mount") + " -o")
         self.script.write_text(script)
         command = shlex.split(self.actions[action]) if FORMAT == "kual" else ["sh", str(self.script)]
@@ -183,7 +184,9 @@ if __name__ == "__main__":
     parser.add_argument("--firmware-directory", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--format", choices=("vera", "kual"), default="vera")
+    parser.add_argument("--version", choices=("5.18.2", "5.15.1"), default="5.18.2")
     args, remaining = parser.parse_known_args()
     FIRMWARE, PACKAGE = args.firmware_directory, args.package
     FORMAT = args.format
+    VERSION = args.version
     unittest.main(argv=[__file__, *remaining])

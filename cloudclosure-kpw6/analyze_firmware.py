@@ -1,4 +1,4 @@
-"""Analyze an extracted KPW6 5.20.1 HBC with Sighery/hbctool (version 84)."""
+"""Analyze an extracted KPW6 5.18.1 or 5.20.1 HBC with Sighery/hbctool (version 84)."""
 from pathlib import Path
 import argparse
 import gettext
@@ -11,6 +11,12 @@ from hbctool.hbc.hbc84.translator import operand_type
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('firmware_directory', type=Path)
 folder = parser.parse_args().firmware_directory
+build = (folder / 'version.txt').read_text().splitlines()[0]
+version = {
+    'System Software Version: 050-juno_2001_sangria_bellatrix4-489390': '5.20.1',
+    'System Software Version: 025-juno_1801_sangria_bellatrix4-441755': '5.18.1',
+}[build]
+expected_count = 2 if version == '5.20.1' else 1
 original = (folder / 'KPPMainApp.js.hbc').read_bytes()
 bytecode = hbc.load(io.BytesIO(original))
 assert bytecode.getVersion() == 84
@@ -35,7 +41,7 @@ for fid, fun in enumerate(functions):
             if all(i.arguments[0].arg_value == 0 for i in fun.instructions):
                 empty_functions.append(fid)
 
-assert len(cloud_props) == 2, cloud_props
+assert len(cloud_props) == expected_count, cloud_props
 legacy_props = [fid for fid in cloud_props if functions[fid].name == 'modalProps']
 assert len(legacy_props) == 1
 candidates = []
@@ -63,7 +69,7 @@ for fid, fun in enumerate(functions):
     strings={bytecode.getString(a.arg_value).val for i in fun.instructions for a in i.arguments if a.is_string}
     if {'library.device.not.registered.dialog', 'launchLibraryDialog', 'isDeviceRegistered'} <= strings:
         new_dialogs.append(fid)
-assert new_dialogs == [14988]
+assert new_dialogs == ([14988] if version == '5.20.1' else [])
 for fid,fun in enumerate(functions):
     position=fun.header['offset']
     for index,inst in enumerate(fun.instructions):
@@ -74,7 +80,7 @@ for fid,fun in enumerate(functions):
             assert fun.instructions[index+1].instruction=='Call3'
             candidates.append((fid,index,position+3,inst.arguments[-1].arg_value))
         position+=1+sum(operand_type[a.arg_type][0] for a in inst.arguments)
-assert len(candidates)==2, candidates
+assert len(candidates)==expected_count, candidates
 noop=max(fid for fid in empty_functions if fid < min(c[-1] for c in candidates))
 assert hashlib.sha1(original[:-20]).digest()==original[-20:]
 patched=bytearray(original)
@@ -110,7 +116,7 @@ for p in patches:
 restored[-20:]=hashlib.sha1(restored[:-20]).digest()
 assert restored==original
 (folder/'KPPMainApp.js.hbc.patched').write_bytes(patched)
-result=dict(version='5.20.1',build=(folder/'version.txt').read_text().splitlines()[0],
+result=dict(version=version,build=build,
             file_size=len(original),function_count=len(headers),
             original_sha256=hashlib.sha256(original).hexdigest(),patched_sha256=hashlib.sha256(patched).hexdigest(),
             patches=patches,footer_offset=len(original)-20,
@@ -130,4 +136,4 @@ def show(fid):
 
 for fid in [*[p['parent_function'] for p in patches], *[p['dialog_function'] for p in patches],noop,*cloud_props]:
     show(fid)
-print('All function instructions verified; only the two target closure operands and SHA-1 footer changed.')
+print('All function instructions verified; only the selected closure references and SHA-1 footer changed.')
