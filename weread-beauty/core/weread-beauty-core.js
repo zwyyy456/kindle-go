@@ -383,7 +383,7 @@
   var savedInkIndex = -1;
 
   function initInkFonts() {
-    var css = '', selected = '';
+    var selected = '';
     try { selected = win.localStorage.getItem(inkKey); } catch (e) {}
     var local = win.__WB_INK_FONTS__ || [];
     var devices = inkFonts.length;
@@ -402,11 +402,9 @@
       if (!/^\/__wb__\/ink-fonts\/[a-zA-Z0-9_%.-]+\.woff\?v=\d+$/.test(f.url)) { continue; }
       i = inkFonts.length;
       inkFonts.push(f);
-      css += '@font-face{font-family:WBInk' + i + ';src:url("' + f.url + '") format("woff");font-display:block;}';
       if (f.name === selected) { inkIndex = i; }
     }
     savedInkIndex = inkIndex;
-    if (css) { setStyleEl('wb-ink-fonts', css); }
   }
 
   // Keep the site's measured text nodes and hit boxes intact. Only paint the
@@ -614,6 +612,9 @@
     var css = '' +
       'html.wb-active, body.wb-active { background:#ffffff !important; color:#000000 !important; margin:0 !important; padding:0 !important; -webkit-text-size-adjust:100% !important; }\n' +
       'html.wb-dom-locked, body.wb-dom-locked { overflow:hidden !important; height:100% !important; width:100% !important; }\n' +
+      '#readerToolBar.wb-compact, #readerToolBar.wb-compact > * { padding-left:1% !important; padding-right:1% !important; }\n' +
+      '#readerToolBar.wb-compact > * { white-space:nowrap; -webkit-text-size-adjust:100%; }\n' +
+      '#readerToolBar.wb-small > * { font-size:3.5vw !important; }\n' +
       '#wb-footer { position:fixed; left:0; right:0; bottom:0; height:26px; line-height:26px; background:#ffffff; color:#222222; border-top:1px solid #cccccc; font-size:12px; font-family:sans-serif; z-index:99990; padding:0 10px; -webkit-box-sizing:border-box; box-sizing:border-box; display:table; width:100%; table-layout:fixed; }\n' +
       '#wb-footer .wb-ft-cell { display:table-cell; vertical-align:middle; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }\n' +
       '#wb-footer .wb-ft-l { text-align:left; width:34%; }\n' +
@@ -704,6 +705,12 @@
         // WeRead measures runs in paragraph flow before fixing their positions.
         // Keep Latin, digits and punctuation in the same face in both passes.
         var layer = '#readerContentRenderContainer.randomFont ';
+        // The font menu needs names only. Register a WOFF on selection or
+        // when restoring the active font, before WeRead measures this page.
+        if (!systemFace && !doc.getElementById('wb-ink-face-' + inkIndex)) {
+          setStyleEl('wb-ink-face-' + inkIndex, '@font-face{font-family:WBInk' + inkIndex +
+            ';src:url("' + inkFonts[inkIndex].url + '") format("woff");font-display:block;}');
+        }
         var family = systemFace ? inkFonts[inkIndex].css : 'WBInk' + inkIndex + ', fzys, sans-serif';
         nativeStyle += layer + 'p,' + layer + 'p span,' + layer + '.wr_abs' +
           '{font-family:' + family + ' !important;}' +
@@ -1420,6 +1427,20 @@
     return ft;
   }
 
+  // The native bar clips everything after the first row. Check the last
+  // floated item, since the bar's scrollHeight also includes page padding.
+  function fitInkToolbar() {
+    var bar = doc.getElementById('readerToolBar');
+    var action = doc.getElementById('wb-native-action');
+    if (!bar || !action || action.parentNode !== bar || hasClass(bar, 'readerToolBar_EditMode')) { return; }
+    removeClass(bar, 'wb-small');
+    removeClass(bar, 'wb-compact');
+    if (action.offsetTop > 0) {
+      addClass(bar, 'wb-compact');
+      if (action.offsetTop > 0) { addClass(bar, 'wb-small'); }
+    }
+  }
+
   function updateFooter() {
     var fab = doc.getElementById('wb-fab');
     if (state.mode === 'native') {
@@ -1434,6 +1455,7 @@
       fab.className = toolbar ? 'readerToolBar_catalog' : '';
       fab.style.cssText = toolbar ? 'font-weight:bold;' : 'position:fixed;bottom:8px;right:8px;background:white;z-index:99991;';
       fab.textContent = state.cfg.enabled ? '\u6392\u7248' : '\u7f8e\u5316';
+      fitInkToolbar();
       bindAction(fab, function () {
         if (!state.cfg.enabled) {
           state.cfg.enabled = true;
@@ -2062,6 +2084,7 @@
       doc.addEventListener('fullscreenchange', fullscreenChanged, false);
       doc.addEventListener('webkitfullscreenchange', fullscreenChanged, false);
       win.addEventListener('resize', function () {
+        if (state.mode === 'native') { fitInkToolbar(); }
         if (state.mode === 'dom' && state.cfg.enabled) {
           computePagination(true);
         }
