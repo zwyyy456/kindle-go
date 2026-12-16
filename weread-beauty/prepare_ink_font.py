@@ -8,9 +8,7 @@ import re
 import tempfile
 import urllib.request
 
-from fontTools import subset
 from fontTools.ttLib import TTFont
-from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
 REFERENCE = "https://cdn.weread.qq.com/app/assets/test-font/fzys_reversed.ttf"
 SHA256 = "e1129d381ea3eee6393a86c88d3188fe95c029af2be5537be10fbd8ac1cd9dda"
@@ -48,25 +46,21 @@ def build(font, slots, label, folder, license_text):
     if font.flavor or "fvar" in font or "OS/2" not in font or font["OS/2"].fsType:
         raise ValueError("Use a static, unrestricted TTF or OTF with permission to adapt")
     cmap = font.getBestCmap() or {}
-    mapped = {key: cmap[cp] for key, cp in slots.items() if cp in cmap}
-    if not mapped:
+    replacements = {key: cmap[cp] for key, cp in slots.items() if cp in cmap}
+    if not replacements:
         raise ValueError("No supported Han glyphs")
-    han_count = len(mapped)
-    # Latin, digits and punctuation use normal Unicode slots in the ink reader.
-    for start, end in ((0x20, 0x24F), (0x2000, 0x206F), (0x3000, 0x303F), (0xFF01, 0xFFEF)):
-        mapped.update((cp, cmap[cp]) for cp in range(start, end + 1) if cp in cmap)
-    opts = subset.Options()
-    opts.layout_features = ["kern"]
-    opts.name_IDs = [0, 5, 7, 8, 9, 13, 14]
-    opts.hinting = False
-    sub = subset.Subsetter(options=opts)
-    sub.populate(glyphs=list(mapped.values()))
-    sub.subset(font)
-    table = CmapSubtable.newSubtable(4)
-    table.platformID, table.platEncID, table.language = 3, 1, 0
-    table.cmap = mapped
-    font["cmap"].tables = [table]
+    expected = {cp: font.getGlyphID(g) for cp, g in cmap.items() if cp not in slots}
+    expected.update((cp, font.getGlyphID(g)) for cp, g in replacements.items())
+    # Keep the source's BMP, full Unicode and variation tables. An occupied
+    # slot with no target glyph must fall back, never show its old character.
+    for table in font["cmap"].tables:
+        if table.isUnicode() and table.format in (4, 6, 12, 13):
+            table.cmap = {cp: glyph for cp, glyph in table.cmap.items() if cp not in slots}
+            table.cmap.update(replacements)
     family = "WBInk" + hashlib.sha256(label.encode()).hexdigest()[:12]
+    # Remove localized family and style aliases before naming the derived font.
+    for key in (1, 2, 3, 4, 6, 16, 17, 18, 21, 22):
+        font["name"].removeNames(nameID=key)
     for key, val in [(1, family), (2, "Regular"), (3, family), (4, family), (6, family)]:
         font["name"].setName(val, key, 3, 1, 0x409)
     if license_text:
@@ -84,12 +78,13 @@ def build(font, slots, label, folder, license_text):
     try:
         font.save(name)
         with TTFont(name) as result:
-            if set(result.getBestCmap()) != set(mapped) or name.stat().st_size > MAX_FONT:
+            actual = {cp: result.getGlyphID(g) for cp, g in result.getBestCmap().items()}
+            if actual != expected or name.stat().st_size > MAX_FONT:
                 raise ValueError("Generated font failed validation")
         os.replace(name, target)
     finally:
         name.unlink(missing_ok=True)
-    print(target, han_count, "Han slots,", len(mapped) - han_count, "Latin and punctuation slots")
+    print(target, len(replacements), "WeRead slots,", len(expected) - len(replacements), "unchanged mappings")
 
 
 def main():

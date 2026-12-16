@@ -43,8 +43,9 @@ class FontTests(unittest.TestCase):
             reference_slots(b"unknown reference")
         fb = FontBuilder(1000, isTTF=True)
         fb.setupGlyphOrder([".notdef", "narrow", "wide"])
-        fb.setupCharacterMap({0x4e00: "narrow", 0x4e01: "wide", ord("A"): "wide",
-                              ord("1"): "narrow", ord("，"): "wide", ord("。"): "narrow"})
+        source = {ord(c): "narrow" for c in "一丂1。★α𠀀"}
+        source.update({ord(c): "wide" for c in "丁A，℃①𠮷"})
+        fb.setupCharacterMap(source, uvs=[(ord("𠀀"), 0xE0100, "wide")])
         glyphs = {}
         for name, width in [(".notdef", 0), ("narrow", 250), ("wide", 750)]:
             pen = TTGlyphPen(None)
@@ -62,15 +63,18 @@ class FontTests(unittest.TestCase):
         fb.setupPost()
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            build(fb.font, {0x4e01: 0x4e00, 0x4e00: 0x4e01, 0x4e02: 0x4e02},
+            build(fb.font, {0x4e01: 0x4e00, 0x4e00: 0x4e01, 0x4e02: 0x4e03},
                   "Demo", folder, None)
             with TTFont(folder / "Demo.woff") as prepared:
                 cm = prepared.getBestCmap()
-                self.assertEqual(set(cm), {0x4e00, 0x4e01, ord("1"), ord("A"), ord("，"), ord("。")})
-                for char in "1。":
-                    self.assertEqual(prepared["glyf"][cm[ord(char)]].xMax, 250)
-                for char in "A，":
-                    self.assertEqual(prepared["glyf"][cm[ord(char)]].xMax, 750)
+                expected = dict(source)
+                expected[0x4e00], expected[0x4e01] = "wide", "narrow"
+                del expected[0x4e02]  # Missing target must not expose the old glyph.
+                self.assertEqual(cm, expected)
+                self.assertEqual(prepared["cmap"].getcmap(3, 1).cmap,
+                                 {k: v for k, v in expected.items() if k <= 0xffff})
+                self.assertEqual(prepared["cmap"].getcmap(0, 5).uvsDict,
+                                 {0xE0100: [(ord("𠀀"), "wide")]})
                 self.assertEqual(prepared["glyf"][cm[0x4e00]].xMax, 750)
                 self.assertEqual(prepared["glyf"][cm[0x4e01]].xMax, 250)
 
