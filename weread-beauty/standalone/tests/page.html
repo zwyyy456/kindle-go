@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<meta charset="UTF-8">
+<style>
+body { margin:0; }
+#readerContentRenderContainer { width:100vw; height:80vh; background:#eee; }
+</style>
+<div id="readerContent"><div id="readerContentRenderContainer">第一页</div></div>
+<div id="readerToolBar"></div>
+<script>
+const byId = id => document.getElementById(id);
+const panel = () => byId('wb-native-action').click();
+let count = 0;
+window.addEventListener('load', () => {
+  panel();
+  if (!byId('wb-swipe').textContent.includes('关') || !byId('wb-inkMargin-inc')) return;
+  byId('wb-swipe').click();
+  if (!byId('wb-swipe').textContent.includes('开')) return;
+  window.__WB_KINDLE_BEAUTY__.closePanel();
+  setTimeout(() => wbDisplay('tap-right'), 350);
+});
+byId('readerContent').addEventListener('click', () => {
+  const layer = byId('readerContentRenderContainer');
+  const next = layer.cloneNode(false);
+  next.textContent = '第' + (++count + 1) + '页';
+  layer.replaceWith(next);
+  setTimeout(() => {
+    if (count === 1) return wbDisplay('tap-left');
+    panel();
+    if (count === 2) {
+      byId('wb-swipe').click();
+      window.__WB_KINDLE_BEAUTY__.closePanel();
+      return wbDisplay('tap-right');
+    }
+    byId('wb-act-refresh-now').click();
+    setTimeout(() => { panel(); byId('wb-quit').click(); }, 500);
+  }, 450);
+});
+</script>

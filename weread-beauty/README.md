@@ -1,6 +1,8 @@
 # Kindle 微信读书网页版美化脚本（Kindle WeRead Beauty）
 
-一套面向 **老款与新款 Kindle 浏览器**（同时兼容 **KPW1 / Kindle 7 / KPW2–3** 旧版 WebKit 与 **KPW5 / Scribe** 新版浏览器）的微信读书网页版美化方案，提供 **越狱 `.sh` 完整版** 与 **免越狱书签版** 两种部署方式。
+面向 Kindle 的微信读书网页版美化方案，支持越狱独立版、旧版 Python 本机代理、免越狱局域网代理和书签脚本。
+
+**KPW5 越狱独立版** 请看[安装、使用和真机测试说明](standalone/README.md)。独立版随包提供 ARM 浏览器，直接访问微信读书，支持全屏排版和 MTK 滑动翻页。该版本尚待真机验证，使用独立目录，无需按下文安装 Python 代理。
 
 ---
 
@@ -96,7 +98,7 @@ weread-beauty/
 
 ---
 
-## 方案一：越狱 Kindle `.sh` 完整版（推荐，支持本地字体与书库启停）
+## 方案一：旧版越狱 Kindle Python 本机代理（支持本地字体与书库启停）
 
 ### 前置条件
 - Kindle 已越狱，且已安装 MobileRead 的 **Python 3** 包（KPW1/KPW5 通用；如果你不想在 Kindle 本机装 Python 3，可直接看下方“附加用法：电脑局域网代理模式”）。

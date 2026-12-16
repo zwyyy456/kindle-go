@@ -1,0 +1,8 @@
+{
+  "items": [
+    {
+      "name": "微信读书独立版 (KPW5 5.19.2)",
+      "action": "/bin/sh /mnt/us/weread-standalone/start.sh"
+    }
+  ]
+}

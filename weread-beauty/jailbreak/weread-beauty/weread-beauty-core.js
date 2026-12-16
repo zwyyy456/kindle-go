@@ -26,6 +26,7 @@
   var BOOK_POS_KEY = 'wb_kindle_pos_v1';
   var SERVER_PREFIX = win.__WB_SERVER_PREFIX__ || '/__wb__';
   var HAS_SERVER = !!win.__WB_HAS_SERVER__;
+  var paperwhite = win.__WB_PAPERWHITE__;
   var SAMPLE_TEXT = '\u6625\u98ce\u660e\u6708\uff0c\u5c71\u6c34\u4eba\u5bb6\u3002';
   var SAMPLE_SHORT = '\u6625\u98ce\u660e\u6708';
 
@@ -1250,6 +1251,7 @@
   // --- E-Ink Full Refresh ---
 
   function triggerFullRefresh(force) {
+    if (paperwhite) { paperwhite.refresh(); return; }
     var fl = doc.getElementById('wb-flash');
     if (!fl) {
       fl = doc.createElement('div');
@@ -1707,7 +1709,13 @@
     }));
     html += stepper('\u8fb9\u8ddd', 'inkMargin', inkDraft.inkMargin + ' pt', 2, 2, 28);
     var tools = button('act-refresh-now', '\u5168\u5237', false, function () { closePanel(); triggerFullRefresh(true); });
-    if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
+    if (paperwhite) {
+      tools += button('swipe', paperwhite.enabled() ? '翻页动画：开' : '翻页动画：关', paperwhite.enabled(), function () {
+        paperwhite.toggle();
+        renderPanel();
+      });
+      tools += button('quit', '退出阅读', false, paperwhite.exit);
+    } else if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
         (doc.webkitFullscreenEnabled && doc.documentElement.webkitRequestFullscreen && doc.webkitExitFullscreen)) {
       tools += button('fullscreen', inFullscreen() ? '\u9000\u51fa\u5168\u5c4f' : '\u5168\u5c4f', false, toggleFullscreen);
     }
