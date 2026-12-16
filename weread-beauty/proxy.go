@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	mainHost    = "weread.qq.com"
-	cdnHost     = "cdn.weread.qq.com"
-	cdnPrefix   = "/__wb__/cdn"
+	mainHost = "weread.qq.com"
+	cdnHost  = "cdn.weread.qq.com"
+	// A new path keeps previously cached reader scripts with cross-origin
+	// font URLs out of the browser's one-day cache.
+	cdnPrefix   = "/__wb__/cdn-v2"
 	kindleAgent = "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+"
 	maxRequest  = 1 << 20
 	maxResponse = 12 << 20
@@ -95,7 +97,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		scheme = "https"
 	}
 	sources := r.Header.Values("Origin")
-	if err != nil || !p.network.Contains(addr.Addr()) || scheme+"://"+r.Host != p.origin ||
+	if err != nil || (!addr.Addr().IsPrivate() && !addr.Addr().IsLoopback()) ||
+		!p.network.Contains(addr.Addr()) || scheme+"://"+r.Host != p.origin ||
 		len(sources) > 1 || len(sources) == 1 && sources[0] != p.origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" ||
 		(r.Referer() != "" && !strings.HasPrefix(r.Referer(), p.origin+"/")) {
 		http.Error(w, "Forbidden", 403)
@@ -133,6 +136,11 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if name == "/" {
 			h.Set("Location", "/wrwebsimplenjlogic/shelf")
 			w.WriteHeader(302)
+			return
+		}
+		if name == "/fonts" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(p.assets.fontPage))
 			return
 		}
 		if a, ok := p.assets.files[r.URL.RequestURI()]; ok {
@@ -265,7 +273,9 @@ func (p *proxy) respond(w http.ResponseWriter, r *http.Request, resp *http.Respo
 	}
 	hasBody := r.Method != "HEAD" && resp.StatusCode != 204 && resp.StatusCode != 304
 	var src io.Reader = resp.Body
-	if hasBody && (mt == "text/html" || mt == "text/css") {
+	readerJS := cdn && strings.HasPrefix(target.Path, "/web/wrwebsimplenjlogic/") &&
+		(mt == "application/javascript" || mt == "text/javascript")
+	if hasBody && (mt == "text/html" || mt == "text/css" || readerJS) {
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxPage+1))
 		if err != nil || len(data) > maxPage {
 			p.badGateway(w)
@@ -343,6 +353,11 @@ var resources = strings.NewReplacer("https://cdn.weread.qq.com/", cdnPrefix+"/",
 var origins = strings.NewReplacer("https://weread.qq.com/", "/", "https://ink.weread.qq.com/", "/")
 
 func (p *proxy) rewrite(s, mt, name string) string {
+	// Reader bundles embed @font-face in JavaScript strings. Leave other
+	// JS URLs (including the runtime's chunk loader) untouched.
+	if mt == "application/javascript" || mt == "text/javascript" {
+		return strings.ReplaceAll(s, "https://"+cdnHost+inkFontPath, cdnPrefix+inkFontPath)
+	}
 	s = resources.Replace(s)
 	if mt != "text/html" {
 		return s

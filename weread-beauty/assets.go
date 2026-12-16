@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,6 +22,9 @@ import (
 
 //go:embed core/weread-beauty-core.js
 var fullJS []byte
+
+//go:embed fonts.html
+var fontPageHTML string
 
 // Only this reference table is compatible with the current WeRead ink renderer.
 const tableSHA = "cc81d9e4a52e96f6da6cbd8e8cc25e90452bf8281e0f0ab45b3b48b1ef19cf3e"
@@ -36,8 +40,9 @@ type asset struct {
 }
 
 type bundle struct {
-	script string
-	files  map[string]asset
+	script   string
+	files    map[string]asset
+	fontPage []byte
 }
 
 func (b *bundle) add(path string, a asset, version []byte) string {
@@ -78,8 +83,13 @@ type face struct {
 	URL  string `json:"url"`
 }
 
+type inkFonts struct {
+	table string
+	faces []face
+}
+
 // Index filenames and metadata only. The glyph table is required by device fonts.
-func (b *bundle) loadFonts(dir string, js *bytes.Buffer) error {
+func (b *bundle) loadFonts(dir string, fonts *inkFonts) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
 		return err
@@ -91,7 +101,6 @@ func (b *bundle) loadFonts(dir string, js *bytes.Buffer) error {
 	if err != nil {
 		return err
 	}
-	faces := []face{}
 	total := 0
 	for _, e := range entries {
 		name := e.Name()
@@ -103,7 +112,7 @@ func (b *bundle) loadFonts(dir string, js *bytes.Buffer) error {
 			if fmt.Sprintf("%x", sha256.Sum256(data)) != tableSHA {
 				return fmt.Errorf("invalid ink reference table")
 			}
-			fmt.Fprintf(js, "window.__WB_INK_SYSTEM__=\"%s\";\n", data)
+			fonts.table = string(data)
 			continue
 		}
 		if !fontName.MatchString(name) {
@@ -123,24 +132,61 @@ func (b *bundle) loadFonts(dir string, js *bytes.Buffer) error {
 		version := fmt.Appendf(nil, "%s:%d:%d", name, info.Size(), info.ModTime().UnixNano())
 		file := asset{mime: "font/woff", fontPath: filepath.Join(dir, name), fontInfo: info}
 		uri := b.add("/__wb__/ink-fonts/"+url.PathEscape(name), file, version)
-		faces = append(faces, face{strings.TrimSuffix(name, ".woff"), uri})
+		fonts.faces = append(fonts.faces, face{strings.TrimSuffix(name, ".woff"), uri})
 	}
-	js.WriteString("window.__WB_INK_FONTS__=")
-	if err := json.NewEncoder(js).Encode(faces); err != nil {
-		return err
-	}
-	js.WriteString(";\n")
 	return nil
+}
+
+func (fonts inkFonts) preview() ([]byte, error) {
+	const sample = "永和春风明月山水人家"
+	data := struct {
+		Sample, Encoded string
+		Faces           []face
+	}{Sample: sample}
+	if fonts.table != "" {
+		// Only the downloaded ink faces need the site's character positions.
+		slots := make(map[rune]rune, len([]rune(sample)))
+		for i, ch := range []rune(fonts.table) {
+			if strings.ContainsRune(sample, ch) {
+				slots[ch] = 0x4e00 + rune(i)
+			}
+		}
+		data.Encoded = strings.Map(func(ch rune) rune { return slots[ch] }, sample)
+		data.Faces = append([]face{{"微信读书原版", cdnPrefix + inkFontPath}}, fonts.faces...)
+	}
+	t, err := template.New("fonts").Parse(fontPageHTML)
+	if err != nil {
+		return nil, err
+	}
+	var page bytes.Buffer
+	if err := t.Execute(&page, data); err != nil {
+		return nil, err
+	}
+	return page.Bytes(), nil
 }
 
 func buildBundle(dir string) (bundle, error) {
 	b := bundle{files: make(map[string]asset)}
 	var js, compressed bytes.Buffer
+	fonts := inkFonts{faces: []face{}}
 	if dir != "" {
-		if err := b.loadFonts(dir, &js); err != nil {
+		if err := b.loadFonts(dir, &fonts); err != nil {
 			return bundle{}, err
 		}
+		if fonts.table != "" {
+			fmt.Fprintf(&js, "window.__WB_INK_SYSTEM__=\"%s\";\n", fonts.table)
+		}
+		js.WriteString("window.__WB_INK_FONTS__=")
+		if err := json.NewEncoder(&js).Encode(fonts.faces); err != nil {
+			return bundle{}, err
+		}
+		js.WriteString(";\n")
 	}
+	page, err := fonts.preview()
+	if err != nil {
+		return bundle{}, err
+	}
+	b.fontPage = page
 	js.Write(fullJS)
 	z := gzip.NewWriter(&compressed)
 	z.Write(js.Bytes())

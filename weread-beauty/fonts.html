@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kindle 字体对照</title>
+<style>
+body { margin: 0 auto; padding: 0 5% 2em; max-width: 40em; color: #000; background: white;
+       font: 16px/1.5 sans-serif; -webkit-text-size-adjust: 100%; }
+h1 { font-size: 1.5em; margin: .6em 0 .2em; }
+h2 { font-size: 1.15em; margin: 1.4em 0 .2em; }
+p { margin: .3em 0 .7em; }
+a { color: inherit; }
+.row { border-top: 1px solid; padding: .42em 0; }
+b { font-size: .9em; }
+em { float: right; font-size: .85em; font-style: normal; }
+.sample { font-size: 1.7em; line-height: 1.4; }
+button { background: white; border: 2px solid; padding: .4em .8em; margin: .4em 0; font: inherit; }
+</style>
+</head>
+<body>
+<h1>Kindle 字体对照</h1>
+<p>看「永、风、家」的笔画。右侧比较本机绘制的样字，结果只留在本页。</p>
+<div id="device">
+<div class="row"><b>默认衬线 · serif</b><div class="sample" style="font-family:serif">{{.Sample}}</div></div>
+<div class="row"><b>宋体 · STSong</b><div class="sample" style="font-family:STSong,serif">{{.Sample}}</div></div>
+<div class="row"><b>楷体 · STKai</b><div class="sample" style="font-family:STKai,serif">{{.Sample}}</div></div>
+<div class="row"><b>楷体 · STKaiti</b><div class="sample" style="font-family:STKaiti,serif">{{.Sample}}</div></div>
+<div class="row"><b>阅读页 · 宋体</b><div class="sample" style="font-family:STSong,Songti SC,serif">{{.Sample}}</div></div>
+<div class="row"><b>阅读页 · 楷体</b><div class="sample" style="font-family:STKai,STKaiti,Kaiti SC,serif">{{.Sample}}</div></div>
+<div class="row"><b>黑体 · STHeiti</b><div class="sample" style="font-family:STHeiti,Heiti SC,sans-serif">{{.Sample}}</div></div>
+</div>
+<p>若两行相同，可能用了同一种后备字体。请以实际字形为准。</p>
+{{if .Faces}}
+<h2>阅读页网页字体</h2>
+<p>点按钮下载对应字体。前十个字应与上方一致，扩展字体另附英文、数字和符号。</p>
+{{range $i, $face := .Faces}}
+<div class="row"><button type="button" data-src="{{$face.URL}}">加载{{$face.Name}}</button>
+<div class="sample" hidden style="display:none">{{$.Encoded}}{{if $i}}<br>Kindle 2026，① 25℃<br>α ≤ β → ★ € 𠮷{{end}}</div></div>
+{{end}}
+{{end}}
+<p><a href="/">进入微信读书</a></p>
+<script>
+(function () {
+  var samples = document.getElementById('device').querySelectorAll('.sample');
+  function pixels(sample) {
+    var canvas = document.createElement('canvas');
+    canvas.width = 440;
+    canvas.height = 60;
+    var ctx = canvas.getContext('2d');
+    ctx.font = '40px ' + sample.style.fontFamily;
+    ctx.fillText(sample.textContent, 0, 45);
+    return ctx.getImageData(0, 0, 440, 60).data;
+  }
+  function equal(a, b) {
+    for (var i = 3; i < a.length; i += 4) {
+      if (a[i] !== b[i]) { return false; }
+    }
+    return true;
+  }
+  try {
+    var base = pixels(samples[0]);
+    var song = pixels(samples[4]);
+    for (var i = 1; i < samples.length; i++) {
+      var label = document.createElement('em');
+      var current = pixels(samples[i]);
+      label.textContent = i === 5 ? (equal(current, song) ? '与阅读页宋体相同' : '与阅读页宋体不同') :
+        (equal(current, base) ? '与默认相同' : '与默认不同');
+      samples[i].parentNode.insertBefore(label, samples[i].parentNode.firstChild);
+    }
+  } catch (e) { /* The visible samples also work without canvas. */ }
+
+  function setup(button, index) {
+    var family = 'WBTest' + index;
+    var sample = button.parentNode.querySelector('.sample');
+    var name = button.textContent.slice(2);
+    button.onclick = function () {
+      button.disabled = true;
+      button.textContent = name + ' · 加载中';
+      var style = document.createElement('style');
+      style.textContent = '@font-face{font-family:' + family + ';src:url("' + button.getAttribute('data-src') + '")}';
+      document.head.appendChild(style);
+      sample.style.fontFamily = family;
+      function show(result) {
+        button.textContent = name + result;
+        sample.removeAttribute('hidden');
+        sample.style.display = 'block';
+      }
+      function failed() {
+        button.textContent = name + ' · 加载失败，请刷新重试';
+      }
+      if (document.fonts && document.fonts.load) {
+        document.fonts.load('28px ' + family, sample.textContent).then(function (faces) {
+          if (faces.length) { show(' · 已加载'); } else { failed(); }
+        }, failed);
+      } else { show(' · 请对照上方样字'); }
+    };
+  }
+  var buttons = document.getElementsByTagName('button');
+  for (var j = 0; j < buttons.length; j++) { setup(buttons[j], j); }
+}());
+</script>
+</body>
+</html>

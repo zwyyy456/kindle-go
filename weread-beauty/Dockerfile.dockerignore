@@ -1,0 +1,6 @@
+**
+!go.mod
+!weread-beauty/*.go
+!weread-beauty/*.html
+!weread-beauty/core/weread-beauty-core.js
+!weread-beauty/prepare_ink_font.py

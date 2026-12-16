@@ -17,3 +17,6 @@ kindle-go-library/
 # Editor and Python runtime artifacts.
 .DS_Store
 **/__pycache__/
+
+# Local Docker image exports
+/weread-beauty/dist/

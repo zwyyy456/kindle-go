@@ -31,7 +31,7 @@ python3 -m venv /tmp/weread-font-env
 
 刷新完整版代理页面后，脚本按原字位显示设备字体，无需提取 Kindle 字体文件。[设备字体族名](https://bookfere.com/post/449.html/comment-page-1)分别为 `STSong`、`STKai`、`STHeiti`。若设备未安装某款字体或浏览器无法调用，可能显示默认字体。Kindle 本机代理需将生成的 `fonts/ink/fzys-v1.table` 一并复制到设备对应目录。对照表缺失、校验失败或浏览器不支持 MutationObserver 时不提供这三个选项。
 
-扩展字体会保留源字体中的常用拉丁字母、数字和标点。用旧版工具生成的 WOFF 需要重新生成才能补上这些字形。
+扩展字体仅重映射微信读书特殊编码的汉字位置，其余字符保留源字体的 Unicode 映射，包括数字、标点、外文、符号和扩展汉字。若源字体缺少某个目标汉字，工具会留空该位置，由阅读页的原版字体补齐，避免显示原位置的其他汉字。用旧版工具生成的 WOFF 需从源字体重新生成并重启代理。
 
 可选的扩展字体需要有权修改并在局域网提供的静态中文 TTF 或 OTF。另行执行以下命令。
 
@@ -136,6 +136,46 @@ weread-beauty/
 5. 点击浏览器书签栏里刚才保存的书签，若浏览器支持执行脚本书签，请按上方对应页面的说明操作。
 
 ---
+
+## 免越狱的 Docker 自部署
+
+在与 Kindle 同一可信局域网的 NAS 或电脑上运行。微信读书看到的是这台主机的网络出口。浏览器到代理默认使用明文 HTTP，请只发布到受信任的内网地址，勿在路由器上做公网端口转发。
+
+镜像内置设备字形表，以及由[霞鹜文楷 Regular v1.530](https://github.com/lxgw/LxgwWenKai/releases/tag/v1.530)转换的墨水屏 WOFF。字体只在选用时下载。[字体许可](https://github.com/lxgw/LxgwWenKai/blob/v1.530/OFL.txt)随字体嵌入，镜像内也有 `/licenses/WenKai-OFL.txt`。
+
+### 导入并启动
+
+从镜像归档所在目录执行。Intel 和 AMD 电脑或 NAS 使用 `amd64`，Apple 芯片和 64 位 ARM NAS 改为 `arm64`。将 `LAN_IP` 换成运行 Docker 的主机在局域网内的 IPv4 地址。
+
+```sh
+ARCH=amd64
+LAN_IP=192.168.1.20
+docker load -i "weread-beauty-20261216.2-${ARCH}.tar.gz"
+docker run -d --name weread-beauty --restart unless-stopped \
+  --read-only --cap-drop ALL \
+  -p "${LAN_IP}:8797:8797" "weread-beauty:20261216.2-${ARCH}" \
+  -publish "${LAN_IP}:8797"
+```
+
+用 Kindle 打开 `http://192.168.1.20:8797/`，将地址换成上面填写的 IP。首次使用需扫码登录。停止并移除容器可执行 `docker rm -f weread-beauty`，不会清除 Kindle 浏览器中的排版设置。
+
+Docker 的 `-p` 决定主机发布地址。代理的 `-publish` 指定浏览器使用的同一地址，用于核对 Host、Origin 和 Referer。此模式下容器内监听 IPv4 端口 8797，接受私有 IPv4 或回环来源。Docker 可能把客户端地址转换为网桥地址，请用主机防火墙限制访问范围。更换主机端口时同时修改两处主机端口，容器端口保持 8797。`-publish` 与原生运行的 `-listen` 互斥。
+
+### 从源码构建
+
+在仓库根目录执行以下命令，按构建主机架构生成镜像。构建时需要联网下载基础镜像、字体工具和参考字体。运行时通过代理按需获取微信读书原版字体。
+
+```sh
+docker build -f weread-beauty/Dockerfile -t weread-beauty:local .
+```
+
+启动时跳过导入，将上方 `docker run` 中的镜像名替换为 `weread-beauty:local`。
+
+## 字体对照页
+
+在 Go 代理或 Docker 服务地址后加 `/fonts` 即可打开，无需登录。先比较「STKai」「STKaiti」和默认字体，再看「阅读页 · 楷体」与「阅读页 · 宋体」是否不同。像素比较在浏览器内完成，仅表示这组样字的绘制结果，不能证明某个字体已安装。
+
+有字形表时，可在页面下方按需加载原版和已配置的扩展字体。确认前十个字显示「永和春风明月山水人家」。扩展字体另有英文、数字、符号和扩展汉字样例。若刚更新服务，请重新打开阅读页以加载新脚本。
 
 ## 免越狱的局域网 Go 代理
 

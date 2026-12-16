@@ -39,18 +39,40 @@ func localNetwork(addr netip.Addr) (netip.Prefix, error) {
 }
 
 func run() error {
-	listen := flag.String("listen", "127.0.0.1:8797", "local IP:port, private IPv4 or loopback")
+	listen := flag.String("listen", "", "local IP:port, private IPv4 or loopback (default 127.0.0.1:8797)")
+	publish := flag.String("publish", "", "Docker host private IPv4:port mapped to container port 8797")
 	fonts := flag.String("fonts", "weread-beauty/jailbreak/weread-beauty/fonts/ink", "prepared ink directory, empty for none")
 	cert := flag.String("cert", "", "HTTPS certificate chain")
 	key := flag.String("key", "", "HTTPS private key")
 	flag.Parse()
-	addr, err := netip.ParseAddrPort(*listen)
-	if err != nil || addr.Port() == 0 || flag.NArg() != 0 {
-		return fmt.Errorf("expected -listen IP:port")
+	if flag.NArg() != 0 || (*listen != "" && *publish != "") {
+		return fmt.Errorf("use either -listen IP:port or -publish IP:port")
 	}
-	network, err := localNetwork(addr.Addr())
-	if err != nil {
-		return err
+	endpoint := *listen
+	if *publish != "" {
+		endpoint = *publish
+	} else if endpoint == "" {
+		endpoint = "127.0.0.1:8797"
+	}
+	addr, err := netip.ParseAddrPort(endpoint)
+	if err != nil || addr.Port() == 0 {
+		return fmt.Errorf("expected IP:port")
+	}
+	bind := addr.String()
+	var network netip.Prefix
+	if *publish != "" {
+		if !addr.Addr().Is4() || (!addr.Addr().IsPrivate() && !addr.Addr().IsLoopback()) {
+			return fmt.Errorf("-publish requires a private IPv4 address or loopback")
+		}
+		// A bridge may preserve the LAN source or replace it with its own
+		// gateway. ServeHTTP still rejects non-private sources and foreign hosts.
+		bind = "0.0.0.0:8797"
+		network = netip.PrefixFrom(netip.IPv4Unspecified(), 0)
+	} else {
+		network, err = localNetwork(addr.Addr())
+		if err != nil {
+			return err
+		}
 	}
 	scheme := "http"
 	if *cert != "" || *key != "" {
@@ -65,7 +87,7 @@ func run() error {
 	}
 	p := newProxy(scheme+"://"+addr.String(), network, assets)
 	defer p.client.CloseIdleConnections()
-	server := &http.Server{Addr: addr.String(), Handler: p, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+	server := &http.Server{Addr: bind, Handler: p, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ErrorLog: log.New(io.Discard, "", 0)}
 	ln, err := net.Listen("tcp", server.Addr)
@@ -82,7 +104,7 @@ func run() error {
 			done <- server.Serve(ln)
 		}
 	}()
-	log.Printf("WeRead %s/  subnet=%s assets=%d", p.origin, network, len(assets.files))
+	log.Printf("WeRead %s/  listen=%s assets=%d", p.origin, bind, len(assets.files))
 	if scheme == "http" {
 		log.Print("HTTP is unencrypted. Only use on a trusted LAN.")
 	}

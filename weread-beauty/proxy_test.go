@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const staticPath = "/__wb__/cdn/web/wrwebsimplenjlogic/server/a3d2a86.js"
+const staticPath = cdnPrefix + "/web/wrwebsimplenjlogic/server/a3d2a86.js"
 
 type roundTrip func(*http.Request) (*http.Response, error)
 
@@ -254,6 +254,48 @@ func TestAssets(t *testing.T) {
 		t.Error("accepted bad reference table")
 	}
 
+}
+
+func TestEmbeddedInkFontOnColdAndCachedReader(t *testing.T) {
+	const font = "https://" + cdnHost + inkFontPath
+	const chunk = "https://" + cdnHost + "/web/other.js"
+	p := trial(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		io.WriteString(w, `var css='@font-face{src:url(`+font+`)}',chunk='`+chunk+`';`)
+	})
+	for i := 0; i < 2; i++ {
+		w := serve(p, request(staticPath))
+		if w.Code != 200 || w.Body.String() != `var css='@font-face{src:url(`+cdnPrefix+inkFontPath+`)}',chunk='`+chunk+`';` {
+			t.Fatal("reader font must stay same-origin without rewriting unrelated JavaScript URLs")
+		}
+	}
+	if p.upstream.Load() != 1 {
+		t.Fatal("reader script was not cached")
+	}
+}
+
+func TestPublishedFontPage(t *testing.T) {
+	assets, err := buildBundle("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newProxy("http://192.168.1.2:8797", netip.MustParsePrefix("0.0.0.0/0"), assets)
+	for _, tc := range []struct {
+		ip, host string
+		code     int
+	}{
+		{"172.17.0.1", "192.168.1.2:8797", 200},
+		{"192.168.1.3", "192.168.1.2:8797", 200},
+		{"203.0.113.1", "192.168.1.2:8797", 403},
+		{"172.17.0.1", "other.example:8797", 403},
+	} {
+		r := httptest.NewRequest("GET", "/fonts", nil)
+		r.RemoteAddr, r.Host = tc.ip+":1234", tc.host
+		w := serve(p, r)
+		if w.Code != tc.code || tc.code == 200 && !strings.Contains(w.Body.String(), "STKai,STKaiti,Kaiti SC,serif") {
+			t.Errorf("unexpected font page for %s %s: %d", tc.ip, tc.host, w.Code)
+		}
+	}
 }
 
 func TestPrivateInkFontCache(t *testing.T) {
