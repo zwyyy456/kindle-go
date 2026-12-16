@@ -23,9 +23,7 @@ esac
 bin=/usr/bin/chromium/bin/kindle_browser
 [ -x "/chroot$bin" ] || fail "Eject USB and wait for the browser"
 for exe in /proc/[0-9]*/exe; do
-    case "$(readlink "$exe" || :)" in
-        */kindle_browser) fail "Close Web Browser first" ;;
-    esac
+    [ ! "$exe" -ef "/chroot$bin" ] || fail "Close Web Browser first"
 done
 
 check() {
@@ -40,8 +38,25 @@ check /chroot/usr/bin/chromium/bin/libchromium.so 68dd627bec2f77e2cc4c7319fc14ac
 # Omit the launcher's cache deletion and activity indicator.
 run=/tmp/weread-standalone
 mkdir "$run" 2>/dev/null || fail "Already running or restart needed"
-trap 'rmdir "$run"' EXIT
+child=
+cleanup() {
+    trap - EXIT HUP INT TERM
+    if [ -n "$child" ]; then
+        kill "$child" 2>/dev/null || :
+        wait "$child" 2>/dev/null || :
+    fi
+    rmdir "$run"
+}
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+launch=$(
 sed -n -e '/^export XDG_CONFIG_HOME=/p' -e '/^export LD_LIBRARY_PATH=/p' \
     -e '/^exec chroot \/chroot /,$ { s|^exec chroot /chroot |exec ./reader |; s/cord=0,215/cord=0,0/; p; }' \
-    /usr/bin/browser | /bin/sh 2> /tmp/weread-standalone.log || fail "See /tmp/weread-standalone.log"
+    /usr/bin/browser
+)
+/bin/sh -c "$launch" </dev/null >/dev/null 2>last-run.log &
+child=$!
+result=0
+wait "$child" || result=$?
+child=
+[ "$result" = 0 ] || fail "See weread-standalone/last-run.log"

@@ -43,6 +43,9 @@ static pid_t launch(char **argv) {
         close(a[0]); close(a[1]); close(b[0]); close(b[1]);
         if (r < 0 || w < 0 || dup2(r, 3) < 0 || dup2(w, 4) < 0) _exit(126);
         close(r); close(w);
+        // Browser diagnostics can contain private URLs. The USB log only
+        // receives controller status, never browser stderr or page data.
+        if (!freopen("/dev/null", "w", stderr)) _exit(126);
         // Only this child receives the add-on. Keep the stock chroot and
         // the browser's own switch to the framework user.
         if (chroot("/chroot") || chdir("/") ||
@@ -125,6 +128,7 @@ static void refresh(const char *action) {
     if (!p) {
         close(input); close(output);
         unsetenv("LD_LIBRARY_PATH");
+        if (!freopen("/dev/null", "w", stderr)) _exit(126);
         execl("/bin/sh", "sh", "./display.sh", action, (char *)NULL);
         _exit(127);
     }
@@ -204,6 +208,7 @@ static bool run(void) {
     if (!buf) return false;
     size_t used = 0;
     targets = send_command("Target.getTargets", NULL);
+    fprintf(stderr, "Waiting for system browser\n");
     deadline = now_ms() + 16000;
     while (!stopped) {
         if (deadline && now_ms() >= deadline) {
@@ -252,6 +257,6 @@ int main(int argc, char **argv) {
         if (i == 60) { kill(child, SIGKILL); waitpid(child, NULL, 0); break; }
         usleep(50000);
     }
-    if (!ok) fprintf(stderr, "System browser session ended before exit\n");
+    fprintf(stderr, "%s\n", ok ? "Session closed" : "System browser session ended before exit");
     return ok ? 0 : 1;
 }

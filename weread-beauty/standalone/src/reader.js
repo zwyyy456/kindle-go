@@ -51,6 +51,17 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    // A way back even if WeRead has removed its native toolbar.
+    let hold;
+    const cancel = () => clearTimeout(hold);
+    document.addEventListener('touchstart', e => {
+      cancel();
+      if (!e.isTrusted || e.touches.length !== 1) return;
+      const point = e.touches[0];
+      if (point.clientX < 50 && point.clientY < 50) hold = setTimeout(exit, 1800);
+    }, true);
+    ['touchend', 'touchmove', 'touchcancel', 'visibilitychange'].forEach(event =>
+      document.addEventListener(event, cancel, true));
     if (reader) {
       installBeauty();
       listen();
