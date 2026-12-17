@@ -23,8 +23,14 @@ static int input, output, seq, targets, attach, install, navigate;
 static char session[80], main_frame[80];
 static int context;
 static int64_t deadline, last_refresh;
+static int64_t retry_at;
+static bool retried;
 static volatile sig_atomic_t stopped;
 static bool failed, on_site, reading;
+static bool mtk;
+static unsigned turn;
+static int ack;
+static int64_t turn_deadline;
 
 static int64_t now_ms(void) {
     struct timespec ts;
@@ -114,33 +120,96 @@ static bool setup(const char *id) {
         send_command("Page.enable", NULL);
         send_command("Runtime.enable", NULL);
         send_command("Runtime.addBinding", param("name", "wbDisplay"));
+        if (mtk) send_command("Runtime.addBinding", param("name", "wbTurn"));
         install = send_command("Page.addScriptToEvaluateOnNewDocument", param("source", js));
     }
     free(js);
     return ok;
 }
 
-static void refresh(const char *action) {
-    int64_t now = now_ms();
-    if (now - last_refresh < 250) return;
-    last_refresh = now;
+static bool display(const char *action) {
     pid_t p = fork();
     if (!p) {
+        setpgid(0, 0);
         close(input); close(output);
         unsetenv("LD_LIBRARY_PATH");
         if (!freopen("/dev/null", "w", stderr)) _exit(126);
         execl("/bin/sh", "sh", "./display.sh", action, (char *)NULL);
         _exit(127);
     }
-    int status;
-    if (p < 0 || waitpid(p, &status, 0) != p || status)
-        fprintf(stderr, "System refresh unavailable\n");
+    if (p < 0) return false;
+    setpgid(p, p);
+    int64_t end = now_ms() + 250;
+    while (now_ms() < end) {
+        int status;
+        pid_t rc = waitpid(p, &status, WNOHANG);
+        if (rc == p) return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (rc < 0 && errno != EINTR) return false;
+        usleep(5000);
+    }
+    kill(-p, SIGKILL);
+    while (waitpid(p, NULL, 0) < 0 && errno == EINTR) {}
+    return false;
+}
+
+static void finish_turn(const char *action) {
+    static bool reported;
+    if (!turn) return;
+    turn = 0;
+    if (now_ms() >= turn_deadline) action = "cancel";
+    bool ok = display(action);
+    if (!ok) fprintf(stderr, "Display signal unavailable\n");
+    if (ok && !reported && strcmp(action, "cancel")) {
+        fprintf(stderr, "First MTK swipe request accepted by window manager\n");
+        reported = true;
+    }
+}
+
+// Only the current main frame can finish its own outstanding turn. The
+// page supplies a short numeric correlation ID, never an LIPC command.
+static void turn_message(const char *payload) {
+    const char *digits = strchr(payload, ':');
+    if (!digits) return;
+    digits++;
+    if (!*digits || strlen(digits) > 8 ||
+        strspn(digits, "0123456789") != strlen(digits)) return;
+    unsigned token = (unsigned)strtoul(digits, NULL, 10);
+    if (!token) return;
+    if (!strncmp(payload, "begin:", 6)) {
+        int64_t now = now_ms();
+        if (turn || ack) return;
+        bool armed = false;
+        if (now - last_refresh >= 250) {
+            last_refresh = now;
+            armed = display("begin");
+            if (!armed) fprintf(stderr, "Swipe skipped: display busy or unavailable\n");
+        }
+        if (armed) {
+            turn = token;
+            turn_deadline = now + 550;
+        }
+        char expression[96];
+        snprintf(expression, sizeof expression, "window.__WB_PAPERWHITE__.armed(%u,%s)",
+                 token, armed ? "true" : "false");
+        cJSON *args = param("expression", expression);
+        cJSON_AddNumberToObject(args, "contextId", context);
+        ack = send_command("Runtime.evaluate", args);
+    } else if (token == turn) {
+        if (!strncmp(payload, "next:", 5)) finish_turn("next");
+        else if (!strncmp(payload, "prev:", 5)) finish_turn("prev");
+        else if (!strncmp(payload, "cancel:", 7)) finish_turn("cancel");
+    }
 }
 
 static bool handle(cJSON *msg) {
     cJSON *result = FIELD(msg, "result"), *params = FIELD(msg, "params");
     const char *method = str(msg, "method");
     int id = number(msg, "id");
+    if (id && id == ack) {
+        ack = 0;
+        if (FIELD(msg, "error") || FIELD(result, "exceptionDetails")) finish_turn("cancel");
+        return true;
+    }
     if (FIELD(msg, "error")) {
         fprintf(stderr, "Browser command %d failed\n", id);
         return false;
@@ -158,46 +227,85 @@ static bool handle(cJSON *msg) {
         targets = send_command("Target.getTargets", NULL);
         return true;
     }
-    if (id && id == attach) return setup(str(result, "sessionId"));
+    if (id && id == attach) {
+        fprintf(stderr, "System browser connected\n");
+        return setup(str(result, "sessionId"));
+    }
     if (!*session || strcmp(str(msg, "sessionId"), session)) return true;
     if (id && id == install) {
+        fprintf(stderr, "Opening WeRead\n");
         navigate = send_command("Page.navigate", param("url", SITE "shelf"));
         deadline = now_ms() + 45000;
     }
-    if (id && id == navigate && *str(result, "errorText")) return false;
-    if (!strcmp(method, "Inspector.targetCrashed")) return false;
+    if (id && id == navigate && *str(result, "errorText")) {
+        const char *error = str(result, "errorText");
+        // An overlapping navigation may replace the shelf request before
+        // the login page commits. Never re-open a committed page.
+        if (!strcmp(error, "net::ERR_ABORTED")) {
+            if (on_site) return true;
+            if (!retried) {
+                retry_at = now_ms() + 2000;
+                fprintf(stderr, "Initial navigation interrupted\n");
+                return true;
+            }
+        }
+        if (!strncmp(error, "net::ERR_", 9) && strlen(error) < 80 &&
+            strspn(error + 9, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789") == strlen(error + 9))
+            fprintf(stderr, "Navigation failed: %s\n", error);
+        else fprintf(stderr, "Navigation failed\n");
+        return false;
+    }
+    if (!strcmp(method, "Inspector.targetCrashed")) {
+        fprintf(stderr, "Browser page crashed\n");
+        return false;
+    }
     if (!strcmp(method, "Inspector.detached")) stopped = 1;
     if (navigate && !strcmp(method, "Page.frameNavigated")) {
         cJSON *frame = FIELD(params, "frame");
         if (!FIELD(frame, "parentId")) {
+            finish_turn("cancel");
             const char *url = str(frame, "url"), *frame_id = str(frame, "id");
-            if (strncmp(url, SITE, sizeof SITE - 1) || !*frame_id ||
-                strlen(frame_id) >= sizeof main_frame) return false;
+            if (strncmp(url, SITE, sizeof SITE - 1)) {
+                fprintf(stderr, "Page outside WeRead ink site\n");
+                return false;
+            }
+            if (!*frame_id || strlen(frame_id) >= sizeof main_frame) return false;
             strcpy(main_frame, frame_id);
             context = 0;
             const char *path = url + sizeof SITE - 1;
             reading = !strncmp(path, "reader", 6) && (!path[6] || strchr("/?#", path[6]));
             on_site = true;
+            retry_at = 0;
             deadline = now_ms() + 45000;
         }
     }
-    if (!strcmp(method, "Runtime.executionContextsCleared")) context = 0;
+    if (!strcmp(method, "Runtime.executionContextsCleared")) {
+        finish_turn("cancel");
+        context = 0;
+    }
     if (on_site && !strcmp(method, "Runtime.executionContextCreated")) {
         cJSON *ctx = FIELD(params, "context"), *aux = FIELD(ctx, "auxData");
         if (cJSON_IsTrue(FIELD(aux, "isDefault")) && !strcmp(str(aux, "frameId"), main_frame))
             context = number(ctx, "id");
     }
     if (context && !strcmp(method, "Runtime.bindingCalled") &&
-        number(params, "executionContextId") == context && !strcmp(str(params, "name"), "wbDisplay")) {
+        number(params, "executionContextId") == context) {
         const char *action = str(params, "payload");
+        if (mtk && reading && !deadline && !strcmp(str(params, "name"), "wbTurn")) {
+            turn_message(action);
+            return true;
+        }
+        if (strcmp(str(params, "name"), "wbDisplay")) return true;
         if (!strcmp(action, "exit")) stopped = 1;
         else if (!strcmp(action, "ready")) {
             deadline = 0;
             fprintf(stderr, "%s ready\n", reading ? "Reader" : "Shelf or login");
-        } else if (reading && !deadline) {
-            if (!strcmp(action, "next")) refresh("next");
-            else if (!strcmp(action, "prev")) refresh("prev");
-            else if (!strcmp(action, "full")) refresh("full");
+        } else if (reading && !deadline && !strcmp(action, "full")) {
+            finish_turn("cancel");
+            if (now_ms() - last_refresh >= 250) {
+                last_refresh = now_ms();
+                if (!display("full")) fprintf(stderr, "Full refresh unavailable\n");
+            }
         }
     }
     return true;
@@ -211,12 +319,18 @@ static bool run(void) {
     fprintf(stderr, "Waiting for system browser\n");
     deadline = now_ms() + 16000;
     while (!stopped) {
+        if (turn && now_ms() >= turn_deadline) finish_turn("cancel");
+        if (retry_at && now_ms() >= retry_at) {
+            retry_at = 0;
+            retried = true;
+            navigate = send_command("Page.navigate", param("url", SITE "shelf"));
+        }
         if (deadline && now_ms() >= deadline) {
             fprintf(stderr, "%s timeout\n", navigate ? "WeRead page" : "System browser pipe");
             break;
         }
         struct pollfd fd = {input, POLLIN, 0};
-        int rc = poll(&fd, 1, 500);
+        int rc = poll(&fd, 1, turn ? 25 : 500);
         if (rc < 0 && errno == EINTR) continue;
         if (rc < 0 || used == LIMIT) break;
         if (!rc) continue;
@@ -240,11 +354,16 @@ static bool run(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2 || strcmp(argv[1], BROWSER)) return 2;
+    const char *steps = getenv("WB_MTK_STEPS");
+    mtk = steps && !strcmp(steps, "12");
+    unsetenv("WB_MTK_STEPS");
+    fprintf(stderr, "%s\n", mtk ? "MTK swipe supported (12-step default)" : "MTK swipe unavailable");
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGHUP, stop);
     pid_t child = launch(argv + 1);
     if (child <= 0) return 1;
     bool ok = run();
+    finish_turn("cancel");
     if (*session && !failed) {
         *session = 0;
         send_command("Browser.close", NULL);

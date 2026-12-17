@@ -6,6 +6,8 @@ set -eu
 d=$(mktemp -d "$CACHE/flow.XXXXXXXX")
 trap 'rm -rf "$d"' EXIT
 mkdir "$d/reader"
+cc -Wall -Wextra -Werror tests/session.c -o "$d/window"
+"$d/window"
 cp tests/page.html "$d/reader/chapter.html"
 node bundle.js "$d/original.js"
 sed -e "s|location.origin !== 'https://weread.qq.com'|location.protocol !== 'file:'|" \
@@ -22,18 +24,49 @@ cd "$d"
 export PATH="$d:$PATH"
 cat >lipc-get-prop <<'SCRIPT'
 #!/bin/sh
-echo L:A_N:application_PC:N_ID:com.lab126.browser_WT:true
+case "$2" in
+    getActiveAppTitle) echo "${APP_TITLE:-L:A_N:application_PC:N_ID:com.lab126.browser_WT:true}" ;;
+    liglPause) if [ -e paused ]; then echo 1; else echo 0; fi ;;
+    *) exit 1 ;;
+esac
 SCRIPT
 cat >lipc-set-prop <<'SCRIPT'
 #!/bin/sh
+if [ "$2" = createTrigger ] && [ -f reject ]; then
+    unlink reject
+    exit 1
+fi
 echo "$@" >> calls
+case "$2" in
+    createTrigger) touch paused ;;
+    clearTrigger)
+        unlink paused
+        if [ "$(grep -c clearTrigger calls)" = 3 ]; then touch reject; fi ;;
+esac
 SCRIPT
 chmod +x lipc-*-prop
+if APP_TITLE=Home sh display.sh begin; then exit 1; fi
+sh display.sh begin
+if sh display.sh begin; then exit 1; fi
+sh display.sh cancel
+test ! -f paused
+: > calls
+export WB_MTK_STEPS=12
 timeout 20 ./check "$CHROME" --remote-debugging-pipe --headless --no-first-run \
     --no-default-browser-check --user-data-dir="$d/profile" --window-size=618,824 about:blank
 diff -u - calls <<'RESULT'
-com.lab126.winmgr createTrigger 0:0:18:320:20:0:0:0:0:72
-com.lab126.winmgr createTrigger 0:0:18:320:20:0:0:0:0:68
+com.lab126.winmgr createTrigger 0:2:0:850:20:0:0:0:0:0
+com.lab126.winmgr createTrigger 0:2:18:240:20:0:0:0:0:8
+com.lab126.winmgr clearTrigger 1:0:0
+com.lab126.winmgr createTrigger 0:2:0:850:20:0:0:0:0:0
+com.lab126.winmgr createTrigger 0:2:18:240:20:0:0:0:0:4
+com.lab126.winmgr clearTrigger 1:0:0
+com.lab126.winmgr createTrigger 0:2:0:850:20:0:0:0:0:0
+com.lab126.winmgr clearTrigger 1:0:0
 com.lab126.winmgr liglFlash 0:0:1236:1648:7:0
 RESULT
-echo "PASS: toolbar, swipe on/off, both directions, manual refresh and exit"
+test ! -e paused
+test ! -e reject
+WB_MTK_STEPS=0 timeout 15 ./check "$CHROME" --remote-debugging-pipe --headless --no-first-run \
+    --no-default-browser-check --user-data-dir="$d/other-profile" --window-size=618,824 about:blank
+echo "PASS: both directions, unchanged page, busy display, swipe disabled/unavailable, full refresh and exit"

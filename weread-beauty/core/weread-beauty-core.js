@@ -1710,10 +1710,12 @@
     html += stepper('\u8fb9\u8ddd', 'inkMargin', inkDraft.inkMargin + ' pt', 2, 2, 28);
     var tools = button('act-refresh-now', '\u5168\u5237', false, function () { closePanel(); triggerFullRefresh(true); });
     if (paperwhite) {
-      tools += button('swipe', paperwhite.enabled() ? '翻页动画：开' : '翻页动画：关', paperwhite.enabled(), function () {
-        paperwhite.toggle();
-        renderPanel();
-      });
+      if (paperwhite.supported) {
+        tools += button('swipe', paperwhite.enabled() ? '12 步翻页：开' : '12 步翻页：关', paperwhite.enabled(), function () {
+          paperwhite.toggle();
+          renderPanel();
+        });
+      }
       tools += button('quit', '退出阅读', false, paperwhite.exit);
     } else if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
         (doc.webkitFullscreenEnabled && doc.documentElement.webkitRequestFullscreen && doc.webkitExitFullscreen)) {

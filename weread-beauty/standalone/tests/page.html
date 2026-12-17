@@ -12,21 +12,35 @@ const panel = () => byId('wb-native-action').click();
 let count = 0;
 window.addEventListener('load', () => {
   panel();
-  if (!byId('wb-swipe').textContent.includes('关') || !byId('wb-inkMargin-inc')) return;
+  if (!byId('wb-inkMargin-inc')) return;
+  if (typeof window.wbTurn !== 'function') {
+    if (!byId('wb-swipe')) byId('wb-quit').click();
+    return;
+  }
+  if (!byId('wb-swipe').textContent.includes('12 步翻页：关')) return;
   byId('wb-swipe').click();
   if (!byId('wb-swipe').textContent.includes('开')) return;
   window.__WB_KINDLE_BEAUTY__.closePanel();
   setTimeout(() => wbDisplay('tap-right'), 350);
 });
-byId('readerContent').addEventListener('click', () => {
+byId('readerContent').addEventListener('click', e => {
+  count++;
+  if (count <= 3 && e.isTrusted) throw new Error('Page changed before display was armed');
+  if (count === 3) {
+    // End of chapter: no replacement. The signal must be cancelled.
+    setTimeout(() => wbDisplay('tap-right'), 500);
+    return;
+  }
+  if (count === 5 && !e.isTrusted) throw new Error('Disabled swipe must pass through');
   const layer = byId('readerContentRenderContainer');
   const next = layer.cloneNode(false);
-  next.textContent = '第' + (++count + 1) + '页';
+  next.textContent = '第' + (count + 1) + '页';
   layer.replaceWith(next);
   setTimeout(() => {
     if (count === 1) return wbDisplay('tap-left');
+    if (count === 2) return wbDisplay('tap-right');
     panel();
-    if (count === 2) {
+    if (count === 4) {
       byId('wb-swipe').click();
       window.__WB_KINDLE_BEAUTY__.closePanel();
       return wbDisplay('tap-right');

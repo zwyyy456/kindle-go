@@ -1,33 +1,46 @@
-# 微信读书独立版 0.1.0 · Paperwhite 真机测试包
+# 微信读书独立版 0.3.0 · KPW5 5.19.2 真机测试包
 
-主要适配越狱的 KPW5 和 KPW5 签名版（1236 × 1648），同时识别 KPW6（1264 × 1680）。仅支持竖屏、8 位灰阶或 32 位 framebuffer 和多点触控设备。已在电脑上验证排版、翻页方向和刷新指令。尚未在 Kindle 上验证随包的 ARM 浏览器、触控、内存占用和实际显示效果。
+目标是已越狱的 Paperwhite 5（含签名版），竖屏，固件 5.19.2。使用系统浏览器直接打开[微信读书墨水屏书架](https://weread.qq.com/wrwebsimplenjlogic/shelf)。Kindle 上无需 Python、Go、KOReader、代理或额外浏览器。
 
-## 安装与使用
+已在桌面测试排版和翻页流程，并离线核对 5.19.2 固件的窗口管理脚本与 ARM 刷新参数。**尚未在 Kindle 上验证启动、全屏、登录后的阅读和墨水屏动画。**
 
-1. 把 ZIP 内的 `weread-standalone/`、`documents/`、`extensions/` 合并复制到 Kindle 磁盘根目录，保留原有文件。解压后的程序约占 164 MiB，另需留出浏览器数据空间。无需安装 Python、Go、KOReader 或额外代理。
-2. 安全弹出，连接 Wi-Fi。从书库运行「微信读书独立版」。需要 Scriptlet 支持或使用 KUAL 菜单中的同名入口。首次启动请等候浏览器加载。它会直接打开微信读书墨水屏书架，未登录时由微信读书提供扫码页。
-3. 打开书籍，使用底部「排版」调节字体、字重、行距、段间距、两格缩进和边距。字号沿用官方「字体」。点「应用排版」保存并重新分页。随包包含设备字体的字形对照表，实际字形取决于 Kindle 上可用的字体。
-4. 点页面左侧或右侧翻页。默认启用 12 步硬件滑动，可在「排版 → 显示」中关闭。「全刷」执行一次无动画的 GC16 刷新。页面没有浏览器地址栏。当前以官方墨水屏页面为目标，未提供软键盘。
-5. 点「退出阅读」或登录页、书架右上方的「退出」。页面无响应时，按住屏幕左上角约两秒再松手。若设备无响应，长按电源键重启。
+## 安装
 
-程序在前台独占触摸屏，启动脚本会暂停正在运行的 awesome 窗口管理器，退出时恢复。先退出其他全屏阅读器。不会安装开机服务或修改系统分区。首次测试请先确认退出和恢复主页，再登录。
+1. 从 0.2.0 升级时先退出插件，直接覆盖安装，保留已有开关偏好。如果装过 0.1.0，先退出并移除 Kindle 磁盘根目录下旧的 `weread-standalone/`。直接覆盖会留下旧浏览器，新版检测到残留会拒绝启动。旧版的独立登录配置不迁移。原先的 `weread-beauty/` 和其他扩展不用动。
+2. 将 ZIP 中的 `weread-standalone/`、`documents/`、`extensions/` 合并复制到 Kindle 根目录，保留其他书和插件。安全弹出，连接 Wi-Fi，关闭已打开的系统浏览器。
+3. 用有 root 权限的 KUAL 或书库 Scriptlet 打开「微信读书独立版」。启动器检查型号、固件和系统浏览器文件。版本不匹配时停止。请勿在其他固件上绕过检查。
+4. 首次使用先测试退出和重新打开，再用微信扫码。登录状态和站点数据与系统浏览器共用。避免同时启动第二个浏览器或在运行中接入 USB 存储模式。
+
+## 使用和验收
+
+- **全屏**　启动自动请求隐藏系统顶部两栏。检查页面是否从屏幕顶端开始，点击位置是否准确，底部工具栏是否完整。登录页、书架右上角点「退出」，书内点「排版 → 退出阅读」。也可在网页左上角按住不动约两秒。退出后检查普通系统浏览器的工具栏是否恢复。
+- **排版**　在书内调出底部工具栏，点「排版」。可调字体、字重、行距、段间距、首行缩进和边距，字号用官方「字体」。修改间距或字体后点「应用排版」。设备字体依赖随包字形表和固件字体。检查下一页、跨章、重开后有无缺字或错页。
+- **12 步硬件翻页**　新安装默认关闭。在书内点「排版 → 12 步翻页：关」开启。右侧点下一页，画面向左刷新。左侧点上一页，画面向右刷新。也可点官方上一页、下一页按钮。先测试同一章内双向翻页，再检查连续翻页、跨章、残影和关闭动画后的表现。「全刷」单独请求系统全刷。
+- **范围**　动画依赖官方页面的点击处理和正文层替换。点中间、操作排版面板或没有换页时不触发滑动。过快连点、整页跳转、章节加载较慢、窗口切换或系统忙时可能只做普通刷新。未提供 KPW1–KPW4 的软件动画。
+
+## 实现边界
+
+启动器从本机经 SHA-256 核对的 `/usr/bin/browser` 读取环境和参数，沿用固件的 `/chroot` 和 `kindle_browser`，把窗口起点调到左上角。只给本次启动的子进程通过 `LD_PRELOAD` 加载 `session.so`，随即清除该环境变量。组件在 GLib 主循环中启用固件自带的 DevTools 管道，通过 X11 将匹配的浏览器窗口标题中的 `PC:TS` 改成 `PC:N`。这是与固件绑定的内部接口。不会改写系统分区、停用窗口管理器、监听网络端口或接管触屏。
+
+`reader` 通过两条匿名管道为新文档注册脚本。脚本只在微信读书墨水屏顶层页面执行，控制程序检查主框架、来源和执行上下文。页面无法传入命令、文件名或任意刷新参数。
+
+### 12 步刷新的时序
+
+1. 启动器检查 `swipeMode` 能力和三个固件显示文件的 SHA-256。只有匹配时才提供动画开关。其余排版功能独立运行。
+2. 开启动画时，脚本只暂缓符合条件的翻页点击。控制器确认全屏浏览器在前台、显示未被暂停，然后通过 `createTrigger` 建立等待客户端信号的普通刷新。脚本收到答复后向原目标派发一次点击，交给微信读书分页。280 毫秒内未收到答复就放行普通翻页。
+3. 观察到 `readerContentRenderContainer` 替换并经过两次动画帧回调后，控制器将同一触发器改为 WIPE（18），指定向西（8）或向东（4），随后发送 `clearTrigger`。若正文未更换则取消滑动。系统的 850 毫秒超时负责在异常中断时恢复刷新。
+4. 在该固件的 `liblab126IGL` 硬件分支中，向西和向东分别写入 MTK 方向 2 和 3，滑动标志为 `0x10000`，默认步数为 12，与 [KOReader 的 MTK 刷新](https://github.com/koreader/koreader-base/blob/master/ffi/framebuffer_mxcfb.lua#L686-L698)和[步数配置](https://github.com/koreader/koreader-base/blob/master/ffi/framebuffer_mxcfb.lua#L1132-L1136)一致。插件让系统提交这次更新，不会额外写屏或改动全局调试参数 `wipeSections`。若其他工具修改过该全局值，实际步数可能不同。刷新波形和速度由固件决定。
 
 ## 排查与卸载
 
-- 启动失败可查看 Kindle 上的 `/tmp/weread-standalone.log`，重启后日志会清除。型号或屏幕布局不符合条件时，程序拒绝写入屏幕。如果异常断电留下启动锁，重启即可重试。
-- 浏览器配置、登录状态和排版设置由专用 Chromium 配置目录 `/var/local/weread-standalone/` 管理，与系统浏览器、代理版和旧版 `settings.json` 相互独立。翻页开关保存在当前站点的 `wb_paperwhite_swipe_v1` 中。请在微信读书内退出账号后再卸载。
-- 退出程序后移除 `documents/微信读书独立版.sh`、`extensions/weread-standalone/` 和 `weread-standalone/`。USB 磁盘不包含内部配置目录。如需彻底重置，确认程序停止后在 Kindle 本机单独移除上述专用配置目录，登录状态和本地偏好会一并清除。
+- 若看不到动画开关，查看下述日志中的 `MTK swipe unavailable`，对应硬件能力或显示文件校验未通过。`First MTK swipe request accepted by window manager` 只表明系统接受了首次请求，实际显示仍需目测。
+- 如果提示系统浏览器仍在运行，先关闭浏览器。若启动锁因异常断电未清除，重启 Kindle 即可。界面卡住且无法正常退出时可重启设备。
+- 进入启动流程后会覆盖 `weread-standalone/last-run.log`。通过 USB 可以查看最近一次阶段记录。管道超时表示尚未接通系统浏览器，页面超时表示尚未收到网页就绪通知。日志不保存网页内容、登录凭据、设备序列号和浏览器原始输出。
+- 排版设置和动画开关保存在微信读书站点的本地存储（`wb_kindle_cfg_v1`、`wb_ink_font_v1`、`wb_paperwhite_swipe_v1`）。删除插件不会清除系统浏览器数据。如需注销，请先在站点退出账号。清除浏览器站点数据也会重置偏好并影响登录。
+- 退出后删除 `documents/微信读书独立版.sh`、`extensions/weread-standalone/`、`weread-standalone/`。如果实际运行过 0.1.0，其旧配置仍在设备内部 `/var/local/weread-standalone/`，本包不会自动删除它。
 
-## 运行原理和限制
+## 构建与测试
 
-安装包使用 [KOBrowser 0.1.0](https://github.com/avoloshko/KOBrowser/releases/tag/v0.1.0) 的 ARM Chromium 及配套库，通过 headless Ozone 直接访问微信读书 HTTPS。沿用该构建的 `--no-sandbox` 启动条件，C 程序在启动浏览器前切换到 UID 65534，清空附加组并禁止提权。浏览器仍缺少 Chromium 的进程沙箱隔离。只用于微信读书，勿用于通用网页浏览。控制通道为子进程管道，content_shell 自带的调试 HTTP 接口仅绑定回环地址。页面不接收文件系统或命令行接口。
+在 `weread-beauty/standalone` 运行 `sh build.sh`，需要 Node.js、Zig 0.14.1、curl、shasum、bsdtar 和 unzip。构建只下载并校验 [cJSON 1.7.19](https://github.com/DaveGamble/cJSON/tree/v1.7.19)，许可证在包内。若已有 `../jailbreak/weread-beauty/fonts/ink/fzys-v1.table`，校验后嵌入，否则使用官方字体。输出 `../dist/WeRead-KPW5-5.19.2-0.3.0.zip`。
 
-程序只对微信读书墨水屏主页面加载阅读脚本。网页变动后，C 程序从浏览器取得无地址栏的 PNG 画面，解码到内存，再将灰阶数据交给屏幕驱动。画面不落盘。翻页手势和正文层替换同时出现才提交滑动刷新。参照 [KOReader 的 Kindle MTK 刷新逻辑](https://github.com/koreader/koreader-base/blob/master/ffi/framebuffer_mxcfb.lua#L686-L698) 和 [驱动 ABI](https://github.com/koreader/koreader-base/blob/master/ffi/mxcfb_kindle_h.lua#L159-L209)，刷新完成后才提交下一帧。跨章整页跳转走普通加载。网页绘制和 PNG 编解码会增加延迟，实际速度需要真机测量。
-
-## 从仓库构建
-
-在 `weread-beauty/standalone` 执行 `sh build.sh`。构建机需 Node.js、Zig 0.14.1、curl、shasum、zip 和 unzip。构建脚本校验下载文件的 SHA-256，输出 `weread-beauty/dist/WeRead-Paperwhite-0.1.0.zip`。如已有项目 README 中的 `fzys-v1.table`，构建时验证后嵌入。缺少该表时保留原版字体和其余排版功能。
-
-构建后在该目录运行 `CACHE="$PWD/../dist/pw-build" CHROME="/path/to/chromium" sh tests/flow.sh` 进行桌面验证。测试用临时浏览器目录和模拟书页，检查机型、驱动请求布局、真实触摸事件的浏览器派发、双向翻页、全刷和动画开关。真机需另测启动、扫码、翻页速度、跨章、设置保存、退出恢复及再次启动。
-
-C 程序使用 [cJSON](https://github.com/DaveGamble/cJSON) 解析浏览器消息、[LodePNG](https://github.com/lvandeve/lodepng) 解码画面。第三方许可随包保留在 `engine/licenses/`。
+构建后用本机 C 编译器、timeout 和桌面浏览器运行 `CACHE="$PWD/../dist/pw-build" CHROME="/path/to/chromium" sh tests/flow.sh`。测试使用临时用户目录、模拟书页、模拟 X11 和 LIPC，不能替代上述真机验收。
