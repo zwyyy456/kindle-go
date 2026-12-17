@@ -160,7 +160,7 @@ static void finish_turn(const char *action) {
     bool ok = display(action);
     if (!ok) fprintf(stderr, "Display signal unavailable\n");
     if (ok && !reported && strcmp(action, "cancel")) {
-        fprintf(stderr, "First MTK swipe request accepted by window manager\n");
+        fprintf(stderr, "MTK swipe accepted (after page change, 0.3.0)\n");
         reported = true;
     }
 }
@@ -168,6 +168,19 @@ static void finish_turn(const char *action) {
 // Only the current main frame can finish its own outstanding turn. The
 // page supplies a short numeric correlation ID, never an LIPC command.
 static void turn_message(const char *payload) {
+    if (!strcmp(payload, "touch-next") || !strcmp(payload, "touch-prev")) {
+        static bool reported;
+        int64_t now = now_ms();
+        if (turn || ack || now - last_refresh < 250) return;
+        last_refresh = now;
+        if (!display(!strcmp(payload, "touch-next") ? "touch-next" : "touch-prev")) {
+            fprintf(stderr, "Touch swipe unavailable\n");
+        } else if (!reported) {
+            fprintf(stderr, "MTK swipe accepted (touch release, 0.2.0)\n");
+            reported = true;
+        }
+        return;
+    }
     const char *digits = strchr(payload, ':');
     if (!digits) return;
     digits++;

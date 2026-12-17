@@ -1711,6 +1711,14 @@
     var tools = button('act-refresh-now', '\u5168\u5237', false, function () { closePanel(); triggerFullRefresh(true); });
     if (paperwhite) {
       if (paperwhite.supported) {
+        html += row('触发时机',
+          button('swipe-touch', '松手时 0.2.0', paperwhite.timing() === 'touch', function () {
+            paperwhite.setTiming('touch');
+            renderPanel();
+          }) + button('swipe-paint', '换页后 0.3.0', paperwhite.timing() === 'paint', function () {
+            paperwhite.setTiming('paint');
+            renderPanel();
+          }));
         tools += button('swipe', paperwhite.enabled() ? '12 步翻页：开' : '12 步翻页：关', paperwhite.enabled(), function () {
           paperwhite.toggle();
           renderPanel();

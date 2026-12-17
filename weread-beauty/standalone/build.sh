@@ -37,7 +37,7 @@ cp "$CACHE/LICENSE" "$app/cJSON.txt"
 cp README.md "$app/"
 chmod 755 "$stage"/documents/*.sh "$app"/*.sh "$app/reader"
 for script in "$stage"/documents/*.sh "$app"/*.sh; do sh -n "$script"; done
-out="$PWD/../dist/WeRead-KPW5-5.19.2-0.3.0.zip"
+out="$PWD/../dist/WeRead-KPW5-5.19.2-0.4.0.zip"
 # libarchive marks the Chinese scriptlet filename as UTF-8 in both headers.
 (cd "$stage" && COPYFILE_DISABLE=1 bsdtar --format zip -cf package.zip documents extensions weread-standalone)
 unzip -tq "$stage/package.zip"

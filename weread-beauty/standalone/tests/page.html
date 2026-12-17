@@ -9,39 +9,57 @@ body { margin:0; }
 <script>
 const byId = id => document.getElementById(id);
 const panel = () => byId('wb-native-action').click();
-let count = 0;
+const selected = mode => byId('wb-swipe-' + mode).classList.contains('wb-btn-dark');
+let count = Number(sessionStorage.getItem('resume') || 0);
 window.addEventListener('load', () => {
   panel();
   if (!byId('wb-inkMargin-inc')) return;
   if (typeof window.wbTurn !== 'function') {
-    if (!byId('wb-swipe')) byId('wb-quit').click();
+    if (!byId('wb-swipe') && !byId('wb-swipe-touch') && !byId('wb-swipe-paint')) byId('wb-quit').click();
     return;
   }
-  if (!byId('wb-swipe').textContent.includes('12 步翻页：关')) return;
-  byId('wb-swipe').click();
+  if (!count) {
+    if (!selected('touch') || selected('paint') || !byId('wb-swipe').textContent.includes('关')) return;
+    byId('wb-swipe').click();
+  } else {
+    if (!selected('paint') || selected('touch')) return;
+    byId('wb-swipe-touch').click();
+    if (!selected('touch') || selected('paint')) return;
+  }
   if (!byId('wb-swipe').textContent.includes('开')) return;
   window.__WB_KINDLE_BEAUTY__.closePanel();
   setTimeout(() => wbDisplay('tap-right'), 350);
 });
 byId('readerContent').addEventListener('click', e => {
   count++;
-  if (count <= 3 && e.isTrusted) throw new Error('Page changed before display was armed');
-  if (count === 3) {
+  if (count >= 3 && count <= 5 && e.isTrusted) throw new Error('Page changed before display was armed');
+  if ((count <= 2 || count >= 7) && !e.isTrusted) throw new Error('Native click was intercepted');
+  if (count === 5) {
     // End of chapter: no replacement. The signal must be cancelled.
     setTimeout(() => wbDisplay('tap-right'), 500);
     return;
   }
-  if (count === 5 && !e.isTrusted) throw new Error('Disabled swipe must pass through');
   const layer = byId('readerContentRenderContainer');
   const next = layer.cloneNode(false);
   next.textContent = '第' + (count + 1) + '页';
   layer.replaceWith(next);
   setTimeout(() => {
-    if (count === 1) return wbDisplay('tap-left');
-    if (count === 2) return wbDisplay('tap-right');
+    if (count === 1 || count === 3) return wbDisplay('tap-left');
+    if (count === 4) return wbDisplay('tap-right');
+    if (count === 6) {
+      sessionStorage.setItem('resume', count);
+      return location.reload();
+    }
     panel();
-    if (count === 4) {
+    if (count === 2) {
+      byId('wb-swipe-paint').click();
+      if (!selected('paint') || selected('touch')) return;
+      window.__WB_KINDLE_BEAUTY__.closePanel();
+      return wbDisplay('tap-right');
+    }
+    if (count === 7) {
       byId('wb-swipe').click();
+      if (!selected('touch') || !byId('wb-swipe').textContent.includes('关')) return;
       window.__WB_KINDLE_BEAUTY__.closePanel();
       return wbDisplay('tap-right');
     }

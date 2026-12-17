@@ -6,6 +6,10 @@ wm=com.lab126.winmgr
 [ "$(lipc-get-prop "$wm" getActiveAppTitle)" = L:A_N:application_PC:N_ID:com.lab126.browser_WT:true ] || exit 1
 case "$1" in
     full) exec lipc-set-prop "$wm" liglFlash "0:0:1236:1648:7:0" ;;
+    touch-next|touch-prev)
+        # 0.2.0: next draw, smooth (0x40) plus WEST or EAST.
+        if [ "$1" = touch-next ]; then flags=72; else flags=68; fi
+        exec lipc-set-prop "$wm" createTrigger "0:0:18:320:20:0:0:0:0:$flags" ;;
     begin)
         [ "$(lipc-get-prop "$wm" liglPause)" = 0 ] || exit 1
         # CLIENT_SIGNAL (2), no animation yet. The WM owns the 850 ms

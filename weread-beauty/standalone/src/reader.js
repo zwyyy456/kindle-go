@@ -6,9 +6,13 @@
   const notify = window.wbDisplay;
   const reader = /^\/wrwebsimplenjlogic\/reader(\/|$)/.test(location.pathname);
   const key = 'wb_paperwhite_swipe_v1';
+  const timingKey = 'wb_paperwhite_swipe_timing_v1';
   const signal = window.wbTurn;
-  let swipe = false, pending, serial = 0;
-  try { swipe = typeof signal === 'function' && localStorage.getItem(key) === 'on'; } catch (_) {}
+  let swipe = false, timing = 'touch', start, pending, serial = 0;
+  try {
+    swipe = typeof signal === 'function' && localStorage.getItem(key) === 'on';
+    if (localStorage.getItem(timingKey) === 'paint') timing = 'paint';
+  } catch (_) {}
   const exit = () => notify('exit');
   const layer = () => document.getElementById('readerContentRenderContainer');
 
@@ -20,6 +24,7 @@
     signal(action + ':' + turn.id);
   }
   function cancel() {
+    start = null;
     if (pending) finish(pending, 'cancel');
   }
 
@@ -55,6 +60,13 @@
   window.__WB_PAPERWHITE__ = {
     supported: typeof signal === 'function',
     enabled: () => swipe,
+    timing: () => timing,
+    setTiming(value) {
+      if (value === timing || (value !== 'touch' && value !== 'paint')) return;
+      cancel();
+      timing = value;
+      try { localStorage.setItem(timingKey, timing); } catch (_) {}
+    },
     armed,
     toggle() {
       cancel();
@@ -65,11 +77,42 @@
     exit
   };
 
+  const arrowButton = el => el.closest('#readerToolBar_nextPage,#readerToolBar_prevPage');
+  function directionFor(arrow, x, dx) {
+    if (arrow) return arrow.id === 'readerToolBar_nextPage' ? 'next' : 'prev';
+    if (Math.abs(dx) > 36) return dx < 0 ? 'next' : 'prev';
+    return x < innerWidth / 3 ? 'prev' : x > innerWidth * 2 / 3 ? 'next' : null;
+  }
+
+  // 0.2.0 arms the next draw at touchend. Leave the original click intact.
+  function touchStart(e) {
+    start = null;
+    if (timing !== 'touch' || !swipe || !e.isTrusted || e.touches.length !== 1 ||
+        document.hidden || !layer() || !e.target.closest) return;
+    if (!arrowButton(e.target) && e.target.closest('#wb-root,#readerToolBar,#wb-native-action,button,a,input,select,textarea')) return;
+    const touch = e.touches[0];
+    start = { x: touch.clientX, y: touch.clientY, at: performance.now() };
+  }
+  function touchEnd(e) {
+    const from = start;
+    start = null;
+    if (!from || timing !== 'touch' || !swipe || !e.isTrusted || document.hidden ||
+        e.touches.length || performance.now() - from.at > 650) return;
+    const dx = e.changedTouches[0].clientX - from.x;
+    const dy = e.changedTouches[0].clientY - from.y;
+    if (Math.abs(dy) > Math.max(18, Math.abs(dx))) return;
+    const direction = directionFor(arrowButton(e.target), from.x, dx);
+    if (direction) signal('touch-' + direction);
+  }
+
   function listen() {
     window.addEventListener('pagehide', cancel);
     document.addEventListener('visibilitychange', cancel);
+    document.addEventListener('touchstart', touchStart, true);
+    document.addEventListener('touchcancel', () => { start = null; }, true);
+    document.addEventListener('touchend', touchEnd, true);
     window.addEventListener('click', e => {
-      if (!e.isTrusted || !swipe || e.button !== 0 || document.hidden) return;
+      if (timing !== 'paint' || !e.isTrusted || !swipe || e.button !== 0 || document.hidden) return;
       if (pending) {
         if (!pending.sent) armed(pending.id, false);
         else cancel();
@@ -78,12 +121,10 @@
       const target = e.target;
       const before = layer();
       if (!before || !target.closest || window.getSelection().toString()) return;
-      const arrow = target.closest('#readerToolBar_nextPage,#readerToolBar_prevPage');
+      const arrow = arrowButton(target);
       if (!arrow && (!target.closest('#readerContent,#readerPage') ||
           target.closest('#wb-root,#readerToolBar,#wb-native-action,button,a,input,select,textarea,[data-ignore-page-click="1"]'))) return;
-      const x = e.clientX / innerWidth;
-      const direction = arrow ? (arrow.id === 'readerToolBar_nextPage' ? 'next' : 'prev') :
-        x < 1 / 3 ? 'prev' : x > 2 / 3 ? 'next' : null;
+      const direction = directionFor(arrow, e.clientX, 0);
       if (!direction) return;
 
       const click = new MouseEvent('click', {
