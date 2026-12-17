@@ -285,6 +285,9 @@ function run() {
   assert(fullBm.startsWith('javascript:'), 'bookmarklet-full.txt must start with javascript:');
   const decodedFull = decodeURIComponent(fullBm.slice('javascript:'.length));
   assertStrictES5('bookmarklet-full.txt (minified)', decodedFull);
+  const wipe = fs.readFileSync(path.join(ROOT, 'bookmarklet', 'bookmarklet-wipe.txt'), 'utf8').trim();
+  assert(wipe.startsWith('javascript:'));
+  assertStrictES5('bookmarklet-wipe.txt (minified)', decodeURIComponent(wipe.slice('javascript:'.length)));
 
 
   // The ink reader builds absolutely positioned glyphs inside a scoped font

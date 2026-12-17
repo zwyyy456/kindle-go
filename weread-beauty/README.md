@@ -21,6 +21,17 @@
 
 选择设备字体后，脚本在微信读书替换正文层之前准备好新页字形。切回原版、扩展字体或关闭美化时恢复原生替换行为。打开字体菜单只显示名称。点选扩展字体预览或恢复已保存的扩展字体时，浏览器才会按需加载这一款字体。原版、设备字体和关闭美化时均不请求扩展字体。
 
+### KPW1–KPW4 模拟翻页
+
+适用于微信读书墨水屏版逐字排版的正文页。用浏览器分段揭开新页，保留微信读书原有的分页和点击行为。KPW5 独立版继续使用硬件 WIPE。
+
+- **只试翻页**　浏览器能保存和执行 `javascript:` 书签时，保存[安装页](bookmarklet/install-bookmarklet.html)里的「微信读书模拟翻页」链接，或将[短书签](bookmarklet/bookmarklet-wipe.txt)整行作为书签地址。在[官方墨水屏书架](https://weread.qq.com/wrwebsimplenjlogic/shelf)打开一本书，运行书签后点选档位。再次运行可切换。整页重载后需要重新运行。这个书签无需 Python、Go、代理或额外浏览器。
+- **已有完整版**　更新脚本后在书内点「排版 → 模拟翻页」。使用旧版越狱代理时，可将新版 `jailbreak/weread-beauty/weread-beauty-core.js` 覆盖到 Kindle 的 `weread-beauty/` 目录，重启插件并重新打开书页。使用 Go 局域网版时需要重新构建、重启服务并刷新页面。只能收藏当前网址的浏览器可沿用这些已有入口。
+- **档位**　默认关。建议 KPW1 从 4 步开始，KPW2 试 4 或 6 步，KPW3、KPW4 试 6 或 8 步。选中立即生效，无需应用排版。两个书签共用同一站点的本地设置 `wb_ink_wipe_steps_v1`，不会同步给其他设备。选择「关」停用。清除站点数据或遇到无效值时恢复关闭。无法写入本地存储时仅当前页生效。
+- **真机检查**　在同一章内点右侧三分之一或下一页按钮，新页从右向左展开。点左侧或上一页按钮则方向相反。再试连续点击、打开菜单、跨章和关闭动画。每步间隔约 60 毫秒，浏览器和屏幕可能合并刷新。慢加载、旧页含图片、正文未换层或内容相同等情况下会跳过动画。残影明显时降低步数或关闭，完整版也可点「全刷」。机型建议尚待真机验证。
+
+从 `weread-beauty/` 运行 `node bookmarklet/build-bookmarklets.js` 同步脚本，再运行 `node tests/verify.js`。用 `CHROME="/path/to/chromium" sh tests/ink-wipe.sh` 在桌面临时浏览器配置中验证两个书签、方向、步数和取消行为。
+
 ### 添加自己的墨水屏正文字体
 
 从仓库根目录执行以下命令，生成设备字体显示所需的对照表。准备工作需要 Python 3.9+ 和 fontTools，运行代理无需安装 fontTools。
@@ -89,7 +100,8 @@ weread-beauty/
 │       ├── config.xml
 │       └── menu.json
 ├── bookmarklet/                        # 方案二：免越狱浏览器书签版
-│   ├── bookmarklet-full.txt            # 完整离线版（推荐 KPW5 / 新版浏览器）
+│   ├── bookmarklet-full.txt            # 完整离线版
+│   ├── bookmarklet-wipe.txt            # KPW1–KPW4 模拟翻页短书签
 │   ├── bookmarklet-loader.txt          # 超短局域网加载器
 │   ├── install-bookmarklet.html        # 局域网一键安装辅助页
 │   └── build-bookmarklets.js           # 重新构建/压缩脚本
@@ -133,7 +145,7 @@ weread-beauty/
    python3 -m http.server 8088
    ```
 2. 用 Kindle 浏览器打开 `http://<你的电脑局域网IP>:8088/install-bookmarklet.html`。
-3. 将「微信读书美化(完整版)」链接保存为书签（对应 `bookmarklet-full.txt`）。如果浏览器只能收藏当前网页且无法编辑书签地址，请直接使用下方的 Go 代理。
+3. 保存「微信读书美化(完整版)」或「微信读书模拟翻页」链接为书签。如果浏览器只能收藏当前网页且无法编辑书签地址，请直接使用下方的 Go 代理。
 4. 在 Kindle 浏览器访问 **`https://ink.weread.qq.com/`**（墨水屏版）或 `https://weread.qq.com/`，扫码登录并打开任意一本书。
 5. 点击浏览器书签栏里刚才保存的书签，若浏览器支持执行脚本书签，请按上方对应页面的说明操作。
 

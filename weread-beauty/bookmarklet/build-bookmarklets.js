@@ -2,7 +2,7 @@
 /**
  * Build & sync script for Kindle WeRead Beauty:
  *   1. Copies core/weread-beauty-core.js -> jailbreak/weread-beauty/weread-beauty-core.js
- *   2. Minifies core/weread-beauty-core.js -> bookmarklet/bookmarklet-full.txt
+ *   2. Builds full and wipe-only offline bookmarklets
  *   3. Generates bookmarklet/bookmarklet-loader.txt
  *   4. Generates bookmarklet/install-bookmarklet.html
  */
@@ -144,6 +144,13 @@ const fullMin = minifyJs(coreCode);
 const fullBm = toBookmarklet(fullMin);
 fs.writeFileSync(path.join(ROOT, 'bookmarklet', 'bookmarklet-full.txt'), fullBm + '\n', 'utf8');
 
+const engine = coreCode.match(/  function createInkWipe\([\s\S]*?\n  \}\n  \/\/ End of offline bookmarklet code\./);
+if (!engine) throw new Error('Missing shared ink wipe engine');
+const wipeScript = fs.readFileSync(path.join(__dirname, 'wipe.js'), 'utf8')
+  .replace('/* INK_WIPE */', () => engine[0]);
+const wipeBm = toBookmarklet(minifyJs(wipeScript));
+fs.writeFileSync(path.join(__dirname, 'bookmarklet-wipe.txt'), wipeBm + '\n', 'utf8');
+
 // 3. Build Short LAN Loader Bookmarklet
 const loaderJs = "(function(){var s=document.createElement('script');s.src='http://192.168.1.100:8795/__wb__/core.js?t='+(+new Date());document.body.appendChild(s);})();";
 const loaderBm = 'javascript:' + loaderJs;
@@ -171,14 +178,21 @@ const installHtml = `<!DOCTYPE html>
   <p class="tip">使用步骤：先将下方链接保存为书签（或复制代码新建书签），再打开 <strong>https://ink.weread.qq.com</strong>（或 <strong>https://weread.qq.com</strong>）进入任意一本书的阅读页，点击该书签即可生效。</p>
 
   <div class="card">
-    <h2>1. 完整离线版（推荐 KPW5 / 新版浏览器，${fullBm.length} 字节）</h2>
+    <h2>KPW1–KPW4 模拟翻页（${Buffer.byteLength(wipeBm)} 字节）</h2>
+    <p class="tip">打开墨水屏版正文后运行书签，选择关、4 步、6 步或 8 步。再次运行可切换。只需翻页时用这个短书签，完整版已包含此功能。浏览器需能保存和执行脚本书签。</p>
+    <a class="bm-link" href="${escapeHtmlAttr(wipeBm)}">微信读书模拟翻页</a>
+    <textarea readonly onclick="this.select()">${escapeHtmlAttr(wipeBm)}</textarea>
+  </div>
+
+  <div class="card">
+    <h2>完整离线版（${Buffer.byteLength(fullBm)} 字节）</h2>
     <p class="tip">包含完整的双子面板 UI（排版设置 + 页边距与刷新 + 样字预览字体选择器）、章节进度与下章预取。</p>
     <a class="bm-link" href="${escapeHtmlAttr(fullBm)}">微信读书美化(完整版)</a>
     <textarea readonly onclick="this.select()">${escapeHtmlAttr(fullBm)}</textarea>
   </div>
 
   <div class="card">
-    <h2>2. 局域网超短加载器（${loaderBm.length} 字节）</h2>
+    <h2>局域网超短加载器（${loaderBm.length} 字节）</h2>
     <p class="tip">如果你在电脑上运行 <code>python3 server.py --lan</code>，将下方 IP 改为你的电脑局域网 IP 后保存为书签（默认端口 8795）。</p>
     <textarea readonly onclick="this.select()">${escapeHtmlAttr(loaderBm)}</textarea>
   </div>
@@ -189,5 +203,6 @@ fs.writeFileSync(path.join(ROOT, 'bookmarklet', 'install-bookmarklet.html'), ins
 
 console.log('Build complete:');
 console.log('  synced:', JB_CORE_DEST);
-console.log('  bookmarklet-full.txt:', fullBm.length, 'bytes');
+console.log('  bookmarklet-full.txt:', Buffer.byteLength(fullBm), 'bytes');
+console.log('  bookmarklet-wipe.txt:', Buffer.byteLength(wipeBm), 'bytes');
 console.log('  bookmarklet-loader.txt:', loaderBm.length, 'bytes');

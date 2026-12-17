@@ -1,0 +1,135 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Testing ink wipe</title>
+<style>
+body { margin: 0; }
+#readerContent { position: absolute; left: 20px; top: 0; width: 480px; height: 640px; overflow: hidden; }
+.readerContentRenderContainer { position: relative; }
+.wr_abs { position: absolute; top: 110px; left: 20px; }
+</style>
+<div id="readerPage">
+  <div id="readerCatalog" class="readerCatalog" style="position:absolute;left:9999px;width:600px;height:800px"></div>
+  <div id="readerContent"><div id="readerContentRenderContainer" class="readerContentRenderContainer randomFont" style="margin-top:-100px"><style>.wr_abs{color:black}</style><span class="wr_abs" id="word">一</span></div></div>
+  <div id="readerToolBar"><button id="readerToolBar_prevPage"><span id="prev"></span></button><button id="readerToolBar_nextPage"></button></div>
+</div>
+<script>
+// Test both the pre-MutationObserver path and the device glyph observer.
+const system = location.hash === '#system';
+const mini = location.hash === '#mini';
+const key = 'wb_ink_wipe_steps_v1';
+const byId = id => document.getElementById(id);
+const content = byId('readerContent');
+const original = content.replaceChild;
+const layer = () => byId('readerContentRenderContainer');
+const mask = () => byId('wb-ink-wipe');
+const check = (ok, why) => { if (!ok) throw Error(why); };
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+if (system) {
+  window.__WB_INK_SYSTEM__ = '丁一' + '字'.repeat(0x5200 - 2);
+  localStorage.setItem('wb_ink_font_v1', '@STSong');
+} else {
+  window.MutationObserver = undefined;
+}
+localStorage.setItem(key, system ? '6' : '4junk');
+</script>
+<script src="bookmarks.js"></script>
+<script>
+if (mini) openWipe(); else openFull();
+const click = (target, x) => target.dispatchEvent(new MouseEvent('click', {bubbles:true, clientX:x}));
+let count = 0;
+function swap(text) {
+  const old = layer();
+  const next = old.cloneNode(false);
+  next.innerHTML = '<style>.wr_abs{color:black}</style><span class="wr_abs" id="word"></span>';
+  next.lastChild.textContent = text;
+  check(content.replaceChild(next, old) === old && !old.parentNode, 'replaceChild contract');
+  next.style.marginTop = '-100px';
+}
+function turn(target, x) {
+  target.onclick = () => { swap('一' + (++count)); };
+  click(target, x);
+  target.onclick = null;
+  check(byId('word').textContent === '一' + count, 'reader click should run once, synchronously');
+}
+function select(n) {
+  if (mini) openWipe(); else byId('wb-native-action').click();
+  byId('wb-wipe-' + n).click();
+  check(localStorage.getItem(key) === String(n), 'persistence');
+  if (mini) { check(!byId('wb-wipe-menu'), 'short menu closes'); return; }
+  check(byId('wb-wipe-' + n).classList.contains('wb-btn-dark'), 'selection');
+  byId('wb-act-close').click();
+}
+async function run() {
+  if (mini) {
+    check(byId('wb-wipe-menu') && !byId('wb-native-action'), 'short bookmarklet');
+    openWipe();
+  } else {
+    byId('wb-native-action').click();
+    check(byId(system ? 'wb-wipe-6' : 'wb-wipe-0').classList.contains('wb-btn-dark'), 'initial selection');
+    check(!byId('wb-swipe'), 'no hardware option');
+    byId('wb-act-close').click();
+  }
+  if (!system) {
+    turn(content, innerWidth - 1);
+    check(!mask() && content.replaceChild === original, 'default off');
+  }
+  for (const [steps, dir, target] of [[4,1,content],[6,-1,content],[8,-1,byId('prev')],[4,1,byId('readerToolBar_nextPage')]]) {
+    select(steps);
+    const before = byId('word').textContent;
+    turn(target, target === content ? (dir > 0 ? innerWidth - 1 : 1) : innerWidth / 2);
+    const old = byId('wb-ink-previous');
+    check(old && old.querySelector('.wr_abs').textContent === before, 'old page');
+    check(!old.querySelector('style,[id]') && old.querySelector('.wr_abs').getBoundingClientRect().top === 10, 'old page geometry and IDs');
+    if (system) {
+      for (const el of [byId('word'), old.querySelector('.wr_abs')]) {
+        check(getComputedStyle(el).visibility === 'hidden' && el.dataset.wbGlyph[0] === '丁', 'glyph styling');
+      }
+    }
+    for (let i = 1; i < steps; i++) {
+      const dx = 480 * i / steps;
+      const expected = 'rect(0px, ' + (dir > 0 ? 480 - dx : 480) + 'px, auto, ' + (dir > 0 ? 0 : dx) + 'px)';
+      check(mask() && getComputedStyle(mask()).clip === expected, 'clip ' + steps + '/' + i);
+      check(getComputedStyle(mask()).pointerEvents === 'none', 'tap passthrough');
+      await sleep(60);
+    }
+    check(!mask(), 'final step must uncover the live page');
+  }
+  turn(content, innerWidth / 2);
+  check(!mask(), 'center');
+  turn(byId('readerCatalog'), 1);
+  check(!mask(), 'catalog');
+  click(content, 1);
+  window.dispatchEvent(new Event('pagehide'));
+  check(system || content.replaceChild === original, 'restore pending swap on pagehide');
+  click(content, 1);
+  await sleep(510);
+  swap('一 delayed');
+  check(!mask(), 'expired tap');
+  click(content, 1);
+  swap('一 delayed');
+  check(!mask(), 'same page');
+  turn(content, 1);
+  turn(content, innerWidth - 1);
+  check(document.querySelectorAll('#wb-ink-wipe').length === 1, 'rapid taps');
+  window.dispatchEvent(new Event('resize'));
+  check(!mask(), 'resize');
+  turn(content, 1);
+  swap('一 repaint');
+  check(!mask(), 'unsolicited redraw');
+  turn(content, 1);
+  select(0);
+  turn(content, innerWidth - 1);
+  check(!mask() && (system || content.replaceChild === original), 'disabled');
+  if (system) check(byId('word').dataset.wbGlyph[0] === '丁', 'glyph hook survives disabling animation');
+  if (mini) {
+    select(4);
+    openWipe();
+    openFull();
+    check(!byId('wb-wipe-menu') && !window.__WB_WIPE_ONLY__, 'full script replaces short menu');
+    turn(content, 1);
+    check(mask(), 'full script retains preference');
+  }
+  document.title = 'PASS';
+}
+window.addEventListener('load', () => run().catch(e => { document.title = 'FAIL ' + e.message; }));
+</script>

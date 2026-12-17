@@ -427,6 +427,150 @@
     }
   }
 
+  // The small, offline bookmarklet uses this same ES5 function.
+  function createInkWipe(win, doc, allowed) {
+    var key = 'wb_ink_wipe_steps_v1';
+    var wipe = {steps: 0, select: select, stop: stopWipe};
+    var restore = null;
+    var wipeMask = null;
+    var wipeTimer = null;
+
+    function stopWipe() {
+      if (restore) { restore(); restore = null; }
+      if (wipeTimer !== null) { clearTimeout(wipeTimer); wipeTimer = null; }
+      if (wipeMask && wipeMask.parentNode) { wipeMask.parentNode.removeChild(wipeMask); }
+      wipeMask = null;
+    }
+
+    // WeRead calls replaceChild on the text layer's parent. Observe one
+    // replacement, preserving its existing glyph hook and its return value.
+    function arm(layer, dir) {
+      var parent = layer.parentNode;
+      var replace = parent.replaceChild;
+      var own = Object.prototype.hasOwnProperty.call(parent, 'replaceChild');
+      var width = parent.clientWidth;
+      var height = parent.clientHeight || win.innerHeight || doc.documentElement.clientHeight;
+      if (!width || !height || !replace) { return; }
+      function swap(next, previous) {
+        if (previous !== layer) { return replace.call(this, next, previous); }
+        if (wipeMask) {
+          stopWipe();
+          return replace.call(this, next, previous);
+        }
+        clearTimeout(wipeTimer);
+        try {
+          var result = replace.call(this, next, previous);
+          layer = next;
+          if (next.id === previous.id) {
+            // A failed animation must never interrupt native pagination.
+            try { revealInkPage(previous, next, dir, width, height); } catch (err) { stopWipe(); }
+          }
+          return result;
+        } finally {
+          // Keep watching only while the previous page is still on screen.
+          if (!wipeMask) { stopWipe(); }
+        }
+      }
+      try { parent.replaceChild = swap; } catch (err) { return; }
+      restore = function () {
+        if (parent.replaceChild !== swap) { return; }
+        if (own) { parent.replaceChild = replace; }
+        else { delete parent.replaceChild; }
+      };
+      wipeTimer = setTimeout(stopWipe, 500);
+    }
+
+    function rememberTap(e) {
+      stopWipe();
+      if (doc.hidden || e.button > 0 || !allowed()) { return; }
+      var layer = doc.getElementById('readerContentRenderContainer');
+      if (!layer) { return; }
+      var interactive = false;
+      for (var el = e.target || e.srcElement; el && el !== doc.body; el = el.parentNode) {
+        if (el.id === 'readerToolBar_nextPage') { arm(layer, 1); return; }
+        if (el.id === 'readerToolBar_prevPage') { arm(layer, -1); return; }
+        if (el.id === 'readerToolBar' || el.id === 'wb-native-action' || el.id === 'readerCatalog' ||
+            (el.getAttribute && el.getAttribute('data-ignore-page-click') === '1')) { return; }
+        if (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|LABEL)$/i.test(el.tagName)) { interactive = true; }
+        if (el.id === 'readerContent' || el.id === 'readerPage') {
+          if (interactive || (win.getSelection && String(win.getSelection()))) { return; }
+          var third = (win.innerWidth || doc.documentElement.clientWidth) / 3;
+          if (e.clientX < third) { arm(layer, -1); }
+          if (e.clientX > 2 * third) { arm(layer, 1); }
+          return;
+        }
+      }
+    }
+
+    function revealInkPage(previous, next, dir, width, height) {
+      var parent = next.parentNode;
+      if (!width || doc.hidden || !previous.querySelector('.wr_abs') || !next.querySelector('.wr_abs') ||
+          previous.querySelector('img,svg,script,iframe,object,embed,canvas,video,audio,link,input,button,textarea,select') ||
+          previous.textContent === next.textContent) { return; }
+      // Only copy one positioned page. Preserve its negative margin and glyph
+      // attributes, but never insert a second stylesheet or duplicate page IDs.
+      var copy = previous.cloneNode(true);
+      copy.id = 'wb-ink-previous';
+      var nodes = copy.querySelectorAll('style,[id]');
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].tagName === 'STYLE') { nodes[i].parentNode.removeChild(nodes[i]); }
+        else { nodes[i].removeAttribute('id'); }
+      }
+      var mask = doc.createElement('div');
+      mask.id = 'wb-ink-wipe';
+      mask.setAttribute('aria-hidden', 'true');
+      mask.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:' + height + 'px;overflow:hidden;' +
+        'background:#fff;pointer-events:none;z-index:10;';
+      mask.appendChild(copy);
+      var steps = wipe.steps;
+      var index = 0;
+      var started = +new Date();
+      function advance() {
+        if (wipeMask !== mask) { return; }
+        if (++index >= steps || next.parentNode !== parent || +new Date() - started >= 500) {
+          stopWipe();
+          return;
+        }
+        var distance = Math.round(width * index / steps);
+        var left = dir > 0 ? 0 : distance;
+        var right = dir > 0 ? width - distance : width;
+        mask.style.clip = 'rect(0px,' + right + 'px,auto,' + left + 'px)';
+        wipeTimer = setTimeout(advance, 60);
+      }
+      wipeMask = mask;
+      parent.appendChild(mask);
+      advance();
+    }
+
+    function listen(on) {
+      var method = on ? 'addEventListener' : 'removeEventListener';
+      doc[method]('click', rememberTap, true);
+      doc[method]('touchstart', stopWipe, true);
+      doc[method]('visibilitychange', stopWipe, false);
+      win[method]('pagehide', stopWipe, false);
+      win[method]('resize', stopWipe, false);
+    }
+
+    function select(steps) {
+      stopWipe();
+      if (!!wipe.steps !== !!steps) { listen(!!steps); }
+      wipe.steps = steps;
+      try { win.localStorage.setItem(key, String(steps)); } catch (e) {}
+    }
+
+    // The preference belongs to the browser, even on a shared proxy.
+    try {
+      var saved = win.localStorage.getItem(key);
+      if (saved === '4' || saved === '6' || saved === '8') { wipe.steps = Number(saved); }
+    } catch (e) {}
+    if (wipe.steps) { listen(true); }
+    wipe.dispose = function () { stopWipe(); if (wipe.steps) { listen(false); } };
+    return wipe;
+  }
+  // End of offline bookmarklet code.
+
+  var inkWipe = null;
+
   // WeRead builds each new page off-screen and swaps the complete layer.
   // Prepare it before insertion, without changing DOM methods on other nodes.
   var releaseInkSwap = null;
@@ -453,6 +597,7 @@
 
   function watchSystemGlyphs(container) {
     if (inkContainer === container) { return; }
+    if (inkWipe) { inkWipe.stop(); }
     if (releaseInkSwap) { releaseInkSwap(); releaseInkSwap = null; }
     if (inkObserver) {
       inkObserver.disconnect();
@@ -662,6 +807,7 @@
     var c = state.cfg;
     var systemFace = state.mode === 'native' && c.enabled && inkFonts[inkIndex] && inkFonts[inkIndex].system;
     watchSystemGlyphs(systemFace ? doc.getElementById('readerContentRenderContainer') : null);
+    if (inkWipe && (!c.enabled || state.mode !== 'native')) { inkWipe.stop(); }
     if (!c.enabled) {
       setStyleEl('wb-reader-style', '');
       removeClass(doc.documentElement, 'wb-active');
@@ -722,6 +868,9 @@
             target + '::before{content:attr(data-wb-glyph);position:absolute;left:0;top:0;width:100%;' +
             'visibility:visible;pointer-events:none;font-family:inherit !important;}';
         }
+      }
+      if (inkWipe && inkWipe.steps) {
+        nativeStyle = nativeStyle.replace(/#readerContentRenderContainer([^,{]*)/g, '$&,#wb-ink-previous$1');
       }
       setStyleEl('wb-reader-style', nativeStyle);
       return;
@@ -1251,6 +1400,7 @@
   // --- E-Ink Full Refresh ---
 
   function triggerFullRefresh(force) {
+    if (inkWipe) { inkWipe.stop(); }
     if (paperwhite) { paperwhite.refresh(); return; }
     var fl = doc.getElementById('wb-flash');
     if (!fl) {
@@ -1547,6 +1697,7 @@
   }
 
   function openPanel(view) {
+    if (inkWipe) { inkWipe.stop(); }
     state.panelOpen = true;
     state.panelView = view || 'main';
     renderPanel();
@@ -1671,6 +1822,13 @@
       var label = face ? face.name : '\u539f\u7248';
       return button('ink-' + index, label, index === inkIndex, function () { chooseInkFont(index); });
     }
+    function wipeButton(steps) {
+      return button('wipe-' + steps, steps ? steps + ' 步' : '关', steps === inkWipe.steps, function () {
+        inkWipe.select(steps);
+        applyReaderStyles();
+        renderPanel();
+      });
+    }
     function finish() {
       if (!changed) { closePanel(); return; }
       if (inkIndex !== savedInkIndex) { saveInkFont(); }
@@ -1709,6 +1867,9 @@
     }));
     html += stepper('\u8fb9\u8ddd', 'inkMargin', inkDraft.inkMargin + ' pt', 2, 2, 28);
     var tools = button('act-refresh-now', '\u5168\u5237', false, function () { closePanel(); triggerFullRefresh(true); });
+    if (inkWipe) {
+      html += row('模拟翻页', wipeButton(0) + wipeButton(4) + wipeButton(6) + wipeButton(8));
+    }
     if (paperwhite) {
       if (paperwhite.supported) {
         html += row('触发时机',
@@ -2093,6 +2254,17 @@
     loadLocalFonts();
 
     if (doc.addEventListener) {
+      if (!paperwhite) {
+        if (win.__WB_WIPE_ONLY__) {
+          win.__WB_WIPE_ONLY__.dispose();
+          delete win.__WB_WIPE_ONLY__;
+          var menu = doc.getElementById('wb-wipe-menu');
+          if (menu) { menu.parentNode.removeChild(menu); }
+        }
+        inkWipe = createInkWipe(win, doc, function () {
+          return state.mode === 'native' && state.cfg.enabled && !state.panelOpen;
+        });
+      }
       doc.addEventListener('click', onDocClick, false);
       doc.addEventListener('keydown', onKeyDown, false);
       var fullscreenChanged = function () {
