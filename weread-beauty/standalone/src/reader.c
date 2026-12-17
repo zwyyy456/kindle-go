@@ -1,6 +1,8 @@
 // The only page connection is a pair of private, NUL-delimited DevTools pipes
 // to the system browser we launch. Never attach to an existing session.
 #include "cJSON.h"
+#include "display.h"
+#include <sys/socket.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -10,25 +12,43 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #define SITE "https://weread.qq.com/wrwebsimplenjlogic/"
+#define SHELF SITE "shelf"
 #define BROWSER "/usr/bin/chromium/bin/kindle_browser"
 #define FIELD cJSON_GetObjectItemCaseSensitive
 #define LIMIT (512 * 1024)
 
 static int input, output, seq, targets, attach, install, navigate;
+static int beauty, beauty_context;
+static unsigned screen_width, screen_height;
+static bool fitted, initial_shelf, corrected, correcting;
+static int create_page;
+static pid_t window_pid;
+static int control = -1;
+static bool pipe_ready;
+static int64_t first_reply;
 static char session[80], main_frame[80];
 static int context;
 static int64_t deadline, last_refresh;
 static int64_t retry_at;
-static bool retried;
+static bool retried, waiting_navigation;
+static char shelf_loader[80];
 static volatile sig_atomic_t stopped;
 static bool failed, on_site, reading;
 static bool mtk;
+static bool window_enabled;
+static bool ready, exit_home;
+#define RUN "/tmp/weread-fullscreen"
 static unsigned turn;
+static bool may_be_sampling;
 static int ack;
 static int64_t turn_deadline;
 
@@ -38,13 +58,53 @@ static int64_t now_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+// Same clock as /proc/uptime in the KUAL launcher and X11 helper.
+static void stamp(const char *label) {
+    struct timespec t;
+#ifdef CLOCK_BOOTTIME
+    if (clock_gettime(CLOCK_BOOTTIME, &t) != 0) return;
+#else
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return;
+#endif
+    fprintf(stderr, "Time %lld.%03ld %s\n", (long long)t.tv_sec, t.tv_nsec / 1000000L, label);
+}
+
+// A page binding is untrusted. Accept one bounded number per known milestone
+// per document. Do not write arbitrary strings, URLs or book data to USB.
+static unsigned reported_metrics;
+static void page_metric(const char *payload) {
+    static const char *const labels[] = {
+        "requestStart", "responseStart", "responseEnd", "domContentLoaded",
+        "load", "firstPaint", "firstContentfulPaint", "coverVisible", "textVisible",
+        "dnsDuration", "connectDuration", "domInteractive"
+    };
+    for (unsigned i = 0; i < sizeof labels / sizeof labels[0]; i++) {
+        size_t n = strlen(labels[i]);
+        if (strncmp(payload, labels[i], n) || payload[n] != ':') continue;
+        const char *digits = payload + n + 1;
+        if (!*digits || strlen(digits) > 6 || strspn(digits, "0123456789") != strlen(digits)) return;
+        if (reported_metrics & (1u << i)) return;
+        reported_metrics |= 1u << i;
+        fprintf(stderr, "Web %s %s +%lums\n", reading ? "reader" : "shelf/login",
+                labels[i], strtoul(digits, NULL, 10));
+        return;
+    }
+}
+
 static void stop(int sig) { (void)sig; stopped = 1; }
 
 static pid_t launch(char **argv) {
     int a[2], b[2];
     if (pipe(a) || pipe(b)) return -1;
+    pid_t owner = getpid();
     pid_t child = fork();
     if (!child) {
+#ifdef __linux__
+        signal(SIGTERM, SIG_DFL);
+        if (prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0) || getppid() != owner) _exit(126);
+#else
+        (void)owner;
+#endif
         int r = fcntl(a[0], F_DUPFD, 5), w = fcntl(b[1], F_DUPFD, 5);
         close(a[0]); close(a[1]); close(b[0]); close(b[1]);
         if (r < 0 || w < 0 || dup2(r, 3) < 0 || dup2(w, 4) < 0) _exit(126);
@@ -52,16 +112,91 @@ static pid_t launch(char **argv) {
         // Browser diagnostics can contain private URLs. The USB log only
         // receives controller status, never browser stderr or page data.
         if (!freopen("/dev/null", "w", stderr)) _exit(126);
-        // Only this child receives the add-on. Keep the stock chroot and
-        // the browser's own switch to the framework user.
-        if (chroot("/chroot") || chdir("/") ||
-            setenv("LD_PRELOAD", "/mnt/us/weread-standalone/session.so", 1)) _exit(126);
+        if (chroot("/chroot") || chdir("/")) _exit(126);
+        if (setenv("LD_PRELOAD", "/mnt/us/weread-standalone/pipe.so", 1)) _exit(126);
         execv(argv[0], argv);
         _exit(127);
     }
     close(a[0]); close(b[1]);
     input = b[0]; output = a[1];
     return child;
+}
+
+// The 5.19.2 browser registers "load" before entering ContentMain and
+// waits for its instance ID before showing the widget. Send it only after
+// our own child has reported startup. appmgrd start can spawn another app.
+static bool load_browser(void) {
+    char instance[80];
+    snprintf(instance, sizeof instance, "weread-%ld:app://com.lab126.browser", (long)getpid());
+    int64_t end = now_ms() + 6000;
+    while (!stopped && now_ms() < end) {
+        struct pollfd fd = {input, POLLIN, 0};
+        if (poll(&fd, 1, 40) < 0 || (fd.revents & (POLLERR | POLLHUP))) return false;
+        if (fd.revents & POLLIN) return true; // already activated
+        pid_t p = fork();
+        if (!p) {
+            close(input); close(output);
+            unsetenv("LD_LIBRARY_PATH");
+            if (!freopen("/dev/null", "w", stderr)) _exit(126);
+            execlp("lipc-set-prop", "lipc-set-prop", "-s", "com.lab126.browser",
+                   "load", instance, (char *)NULL);
+            _exit(127);
+        }
+        if (p < 0) return false;
+        int status;
+        pid_t rc;
+        while ((rc = waitpid(p, &status, WNOHANG)) == 0) {
+            if (stopped || now_ms() >= end) {
+                kill(p, SIGKILL);
+                while (waitpid(p, NULL, 0) < 0 && errno == EINTR) {}
+                return false;
+            }
+            usleep(10000);
+        }
+        if (rc < 0 || !WIFEXITED(status) || WEXITSTATUS(status) == 126 || WEXITSTATUS(status) == 127) return false;
+        if (!WEXITSTATUS(status)) {
+            stamp("Browser load accepted");
+            return true;
+        }
+        // The companion constructor runs before the LIPC service registers.
+    }
+    return false;
+}
+
+// Window placement is best effort. Never let X11 stall the browser pipe.
+static void start_window(void) {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets)) return;
+    window_pid = fork();
+    if (!window_pid) {
+        close(input); close(output);
+        close(sockets[0]);
+        if (dup2(sockets[1], 3) < 0) _exit(126);
+        if (sockets[1] != 3) close(sockets[1]);
+        unsetenv("LD_LIBRARY_PATH");
+        execl("./window", "window", (char *)NULL);
+        _exit(127);
+    }
+    close(sockets[1]);
+    if (window_pid > 0) control = sockets[0];
+    else close(sockets[0]);
+    if (window_pid < 0) fprintf(stderr, "Fullscreen helper failed to start\n");
+}
+
+static void reap_window(bool closing) {
+    if (window_pid <= 0) return;
+    if (closing) kill(window_pid, SIGKILL);
+    int status;
+    pid_t rc;
+    do { rc = waitpid(window_pid, &status, closing ? 0 : WNOHANG); } while (rc < 0 && errno == EINTR);
+    if (!rc) return;
+    window_pid = 0;
+    if (control >= 0) close(control);
+    control = -1;
+    if (closing) return;
+    if (rc < 0) fprintf(stderr, "Window wait failed (%d)\n", errno);
+    else if (WIFSIGNALED(status)) fprintf(stderr, "Window signal %d\n", WTERMSIG(status));
+    else fprintf(stderr, "Fullscreen helper exit %d\n", WEXITSTATUS(status));
 }
 
 static const char *str(cJSON *obj, const char *key) {
@@ -105,10 +240,8 @@ static int send_command(const char *method, cJSON *params) {
     return seq;
 }
 
-static bool setup(const char *id) {
-    if (!*id || strlen(id) >= sizeof session) return false;
-    strcpy(session, id);
-    FILE *f = fopen("page.js", "rb");
+static bool load_script(const char *path, bool typesetting) {
+    FILE *f = fopen(path, "rb");
     if (!f) return false;
     char *js = malloc(256 * 1024 + 1);
     if (!js) { fclose(f); return false; }
@@ -117,52 +250,67 @@ static bool setup(const char *id) {
     fclose(f);
     if (ok) {
         js[size] = 0;
-        send_command("Page.enable", NULL);
-        send_command("Runtime.enable", NULL);
-        send_command("Runtime.addBinding", param("name", "wbDisplay"));
-        if (mtk) send_command("Runtime.addBinding", param("name", "wbTurn"));
-        install = send_command("Page.addScriptToEvaluateOnNewDocument", param("source", js));
+        if (typesetting) {
+            cJSON *args = param("expression", js);
+            cJSON_AddNumberToObject(args, "contextId", context);
+            beauty_context = context;
+            beauty = send_command("Runtime.evaluate", args);
+            stamp("Typesetting script sent");
+        } else {
+            install = send_command("Page.addScriptToEvaluateOnNewDocument", param("source", js));
+        }
     }
     free(js);
     return ok;
 }
 
-static bool display(const char *action) {
-    pid_t p = fork();
-    if (!p) {
-        setpgid(0, 0);
-        close(input); close(output);
-        unsetenv("LD_LIBRARY_PATH");
-        if (!freopen("/dev/null", "w", stderr)) _exit(126);
-        execl("/bin/sh", "sh", "./display.sh", action, (char *)NULL);
-        _exit(127);
+static bool setup(const char *id) {
+    if (!*id || strlen(id) >= sizeof session) return false;
+    strcpy(session, id);
+    send_command("Page.enable", NULL);
+    send_command("Runtime.enable", NULL);
+    send_command("Runtime.addBinding", param("name", "wbDisplay"));
+    if (mtk) send_command("Runtime.addBinding", param("name", "wbTurn"));
+    return load_script("page.js", false);
+}
+
+static bool display(unsigned char action) {
+    if (control < 0) return false;
+    struct pollfd fd = {control, POLLIN, 0};
+    unsigned char ok;
+    int timeout = action == LAYOUT ? 1500 :
+                  (action == RESTORE || action == RESTORE_HOME) ? 750 : 250;
+    if (write(control, &action, 1) == 1 && poll(&fd, 1, timeout) > 0 &&
+        read(control, &ok, 1) == 1) {
+        // The helper acknowledges a direction before checking the new pixels.
+        // Any subsequent command interrupts that check, including RESTORE.
+        may_be_sampling = ok == 1 && (action == TOUCH_NEXT || action == TOUCH_PREV ||
+                                      action == NEXT || action == PREV);
+        return ok == 1;
     }
-    if (p < 0) return false;
-    setpgid(p, p);
-    int64_t end = now_ms() + 250;
-    while (now_ms() < end) {
-        int status;
-        pid_t rc = waitpid(p, &status, WNOHANG);
-        if (rc == p) return WIFEXITED(status) && WEXITSTATUS(status) == 0;
-        if (rc < 0 && errno != EINTR) return false;
-        usleep(5000);
-    }
-    kill(-p, SIGKILL);
-    while (waitpid(p, NULL, 0) < 0 && errno == EINTR) {}
+    // Discard a stalled connection. A late reply cannot arm another turn.
+    fprintf(stderr, "Display helper timeout or disconnect\n");
+    reap_window(false);
+    reap_window(true);
     return false;
 }
 
-static void finish_turn(const char *action) {
+static void finish_turn(unsigned char action) {
     static bool reported;
     if (!turn) return;
     turn = 0;
-    if (now_ms() >= turn_deadline) action = "cancel";
+    if (now_ms() >= turn_deadline) action = CANCEL;
     bool ok = display(action);
     if (!ok) fprintf(stderr, "Display signal unavailable\n");
-    if (ok && !reported && strcmp(action, "cancel")) {
+    if (ok && !reported && action != CANCEL) {
         fprintf(stderr, "MTK swipe accepted (after page change, 0.3.0)\n");
         reported = true;
     }
+}
+
+static void cancel_document_turn(void) {
+    if (turn) finish_turn(CANCEL);
+    else if (may_be_sampling) display(CANCEL);
 }
 
 // Only the current main frame can finish its own outstanding turn. The
@@ -173,7 +321,7 @@ static void turn_message(const char *payload) {
         int64_t now = now_ms();
         if (turn || ack || now - last_refresh < 250) return;
         last_refresh = now;
-        if (!display(!strcmp(payload, "touch-next") ? "touch-next" : "touch-prev")) {
+        if (!display(!strcmp(payload, "touch-next") ? TOUCH_NEXT : TOUCH_PREV)) {
             fprintf(stderr, "Touch swipe unavailable\n");
         } else if (!reported) {
             fprintf(stderr, "MTK swipe accepted (touch release, 0.2.0)\n");
@@ -194,7 +342,7 @@ static void turn_message(const char *payload) {
         bool armed = false;
         if (now - last_refresh >= 250) {
             last_refresh = now;
-            armed = display("begin");
+            armed = display(BEGIN);
             if (!armed) fprintf(stderr, "Swipe skipped: display busy or unavailable\n");
         }
         if (armed) {
@@ -208,19 +356,73 @@ static void turn_message(const char *payload) {
         cJSON_AddNumberToObject(args, "contextId", context);
         ack = send_command("Runtime.evaluate", args);
     } else if (token == turn) {
-        if (!strncmp(payload, "next:", 5)) finish_turn("next");
-        else if (!strncmp(payload, "prev:", 5)) finish_turn("prev");
-        else if (!strncmp(payload, "cancel:", 7)) finish_turn("cancel");
+        if (!strncmp(payload, "next:", 5)) finish_turn(NEXT);
+        else if (!strncmp(payload, "prev:", 5)) finish_turn(PREV);
+        else if (!strncmp(payload, "cancel:", 7)) finish_turn(CANCEL);
     }
+}
+
+static void open_shelf(void) {
+    stamp(retried ? "Retrying WeRead navigation" : "Opening WeRead");
+    waiting_navigation = true;
+    shelf_loader[0] = 0;
+    navigate = send_command("Page.navigate", param("url", SHELF));
+}
+
+static void start_shelf(void) {
+    // Navigation runs in Chromium while the separate X client resizes the
+    // browser. No intercepted traffic and no wait for a network response.
+    open_shelf();
+    if (control >= 0) {
+        stamp("Fullscreen layout requested");
+        int64_t until = now_ms() + 2000;
+        while (control >= 0 && !stopped && now_ms() < until) {
+            if (display(LAYOUT)) { fitted = true; break; }
+            if (control < 0) break;
+            usleep(30000);
+            reap_window(false);
+        }
+        stamp(fitted ? "Fullscreen layout confirmed" : "Fullscreen layout unconfirmed");
+    }
+    deadline = now_ms() + 45000;
 }
 
 static bool handle(cJSON *msg) {
     cJSON *result = FIELD(msg, "result"), *params = FIELD(msg, "params");
     const char *method = str(msg, "method");
     int id = number(msg, "id");
+    static bool loaded;
+    if (!pipe_ready && !loaded && !strcmp(method, "WeRead.loaded")) {
+        loaded = true;
+        stamp("Browser companion loaded");
+        if (!load_browser()) {
+            fprintf(stderr, "Browser load unavailable\n");
+            return false;
+        }
+        deadline = now_ms() + 12000;
+        return true;
+    }
+    if (!pipe_ready && !strcmp(method, "WeRead.uiReady")) {
+        stamp("Browser UI loop ready");
+        return true;
+    }
     if (id && id == ack) {
         ack = 0;
-        if (FIELD(msg, "error") || FIELD(result, "exceptionDetails")) finish_turn("cancel");
+        if (FIELD(msg, "error") || FIELD(result, "exceptionDetails")) finish_turn(CANCEL);
+        return true;
+    }
+    if (id && id == create_page) {
+        // Some embedders do not support creating a tab. Continue discovery
+        // for a page created by the firmware itself in that case.
+        fprintf(stderr, "Initial blank page %s\n", FIELD(msg, "error") ? "unavailable" : "requested");
+        targets = send_command("Target.getTargets", NULL);
+        return true;
+    }
+    if (id && id == beauty && !strcmp(str(msg, "sessionId"), session)) {
+        beauty = 0;
+        if (FIELD(msg, "error") || FIELD(result, "exceptionDetails"))
+            fprintf(stderr, "Typesetting context ended or script failed\n");
+        else stamp("Typesetting script evaluated");
         return true;
     }
     if (FIELD(msg, "error")) {
@@ -228,12 +430,26 @@ static bool handle(cJSON *msg) {
         return false;
     }
     if (id && id == targets) {
+        if (!pipe_ready) {
+            pipe_ready = true;
+            first_reply = now_ms();
+            deadline = first_reply + 16000;
+            stamp("System browser pipe connected");
+        }
         cJSON *item;
         cJSON_ArrayForEach(item, FIELD(result, "targetInfos")) {
             if (strcmp(str(item, "type"), "page")) continue;
             cJSON *args = param("targetId", str(item, "targetId"));
             cJSON_AddBoolToObject(args, "flatten", true);
             attach = send_command("Target.attachToTarget", args);
+            fprintf(stderr, "Attaching to browser page\n");
+            return true;
+        }
+        // A directly started browser can be alive without an initial tab.
+        // Give the stock UI a chance to open one before requesting a blank page.
+        if (!create_page && now_ms() - first_reply >= 1500) {
+            fprintf(stderr, "Browser has no page, requesting about:blank\n");
+            create_page = send_command("Target.createTarget", param("url", "about:blank"));
             return true;
         }
         usleep(100000);
@@ -241,14 +457,25 @@ static bool handle(cJSON *msg) {
         return true;
     }
     if (id && id == attach) {
-        fprintf(stderr, "System browser connected\n");
-        return setup(str(result, "sessionId"));
+        stamp("System browser connected");
+        if (window_enabled) start_window();
+        if (!setup(str(result, "sessionId"))) return false;
+        // Keep registration ahead of navigation on the same private pipe.
+        // Waiting for its reply here also waits for the stock start page.
+        if (!stopped) start_shelf();
+        return true;
     }
     if (!*session || strcmp(str(msg, "sessionId"), session)) return true;
     if (id && id == install) {
-        fprintf(stderr, "Opening WeRead\n");
-        navigate = send_command("Page.navigate", param("url", SITE "shelf"));
-        deadline = now_ms() + 45000;
+        stamp("Reader script installed");
+        return true;
+    }
+    if (id && id == navigate) {
+        waiting_navigation = false;
+        const char *loader = str(result, "loaderId");
+        if (strlen(loader) >= sizeof shelf_loader) return false;
+        strcpy(shelf_loader, loader);
+        stamp("Shelf navigation reply");
     }
     if (id && id == navigate && *str(result, "errorText")) {
         const char *error = str(result, "errorText");
@@ -276,9 +503,20 @@ static bool handle(cJSON *msg) {
     if (navigate && !strcmp(method, "Page.frameNavigated")) {
         cJSON *frame = FIELD(params, "frame");
         if (!FIELD(frame, "parentId")) {
-            finish_turn("cancel");
+            cancel_document_turn();
             const char *url = str(frame, "url"), *frame_id = str(frame, "id");
             if (strncmp(url, SITE, sizeof SITE - 1)) {
+                // Layout can block the pipe while the stock startup document
+                // commits. Until the shelf commits, ignore those queued events.
+                // Never grant them a context or follow an off-site redirect.
+                const char *loader = str(frame, "loaderId");
+                if (!on_site && (waiting_navigation || retry_at ||
+                    (*shelf_loader && *loader && strcmp(loader, shelf_loader)))) {
+                    stamp(!strcmp(url, "about:blank") ? "Startup blank document ignored" :
+                          !strncmp(url, "chrome-error:", 13) ? "Startup error document ignored" :
+                          "Unrelated startup document ignored");
+                    return true;
+                }
                 fprintf(stderr, "Page outside WeRead ink site\n");
                 return false;
             }
@@ -287,13 +525,18 @@ static bool handle(cJSON *msg) {
             context = 0;
             const char *path = url + sizeof SITE - 1;
             reading = !strncmp(path, "reader", 6) && (!path[6] || strchr("/?#", path[6]));
+            reported_metrics = 0;
+            initial_shelf = !ready && !strcmp(url, SHELF);
+            correcting = false;
+            beauty_context = 0;
+            stamp(reading ? "Reader document committed" : "Shelf/login document committed");
             on_site = true;
             retry_at = 0;
             deadline = now_ms() + 45000;
         }
     }
     if (!strcmp(method, "Runtime.executionContextsCleared")) {
-        finish_turn("cancel");
+        cancel_document_turn();
         context = 0;
     }
     if (on_site && !strcmp(method, "Runtime.executionContextCreated")) {
@@ -309,15 +552,54 @@ static bool handle(cJSON *msg) {
             return true;
         }
         if (strcmp(str(params, "name"), "wbDisplay")) return true;
-        if (!strcmp(action, "exit")) stopped = 1;
-        else if (!strcmp(action, "ready")) {
+        if (correcting) return true;
+        if (reading && !strcmp(action, "load-beauty") && context != beauty_context) {
+            if (!load_script("beauty.js", true)) fprintf(stderr, "Typesetting script unavailable\n");
+        } else if (!strncmp(action, "perf:", 5)) {
+            page_metric(action + 5);
+        } else if (!strncmp(action, "viewport:", 9) || !strncmp(action, "initial:", 8)) {
+            bool initial = action[0] == 'i';
+            unsigned w, h;
+            char extra;
+            if (sscanf(action + (initial ? 8 : 9), "%4ux%4u%c", &w, &h, &extra) == 2 && w && h) {
+                fprintf(stderr, "%s viewport %ux%u CSS px\n", initial ? "Initial" : "Page", w, h);
+                // Before viewport metadata the browser may report physical
+                // pixels. Compare ratios, never raw CSS and panel sizes.
+                if (initial_shelf && !ready && !corrected && fitted && screen_width &&
+                    screen_height && (long long)h * screen_width * 100 <
+                                     (long long)w * screen_height * 97) {
+                    corrected = correcting = true;
+                    stamp("Short first shelf viewport, reloading once after fullscreen");
+                    send_command("Page.reload", NULL);
+                }
+            }
+        } else if (!strcmp(action, "exit")) {
+            stamp("Exit requested from page");
+            exit_home = true;
+            stopped = 1;
+        }
+        else if (reading && !strcmp(action, "reader-script")) {
+            fprintf(stderr, "Reader script started\n");
+        } else if (reading && !strcmp(action, "layout-error")) {
+            fprintf(stderr, "Layout button unavailable\n");
+        } else if (!strcmp(action, "ready")) {
+            if (!ready) {
+                ready = true;
+#ifdef __linux__
+                int fd = open(RUN "/ready", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+                if (fd >= 0) close(fd);
+                else fprintf(stderr, "Ready marker unavailable\n");
+#endif
+            }
+            stamp(reading ? "Reader controls ready" : "Shelf/login script ready");
             deadline = 0;
+            if (reading) fprintf(stderr, "Layout button mounted\n");
             fprintf(stderr, "%s ready\n", reading ? "Reader" : "Shelf or login");
         } else if (reading && !deadline && !strcmp(action, "full")) {
-            finish_turn("cancel");
+            finish_turn(CANCEL);
             if (now_ms() - last_refresh >= 250) {
                 last_refresh = now_ms();
-                if (!display("full")) fprintf(stderr, "Full refresh unavailable\n");
+                if (!display(FULL)) fprintf(stderr, "Full refresh unavailable\n");
             }
         }
     }
@@ -330,16 +612,29 @@ static bool run(void) {
     size_t used = 0;
     targets = send_command("Target.getTargets", NULL);
     fprintf(stderr, "Waiting for system browser\n");
-    deadline = now_ms() + 16000;
+    deadline = now_ms() + 12000;
     while (!stopped) {
-        if (turn && now_ms() >= turn_deadline) finish_turn("cancel");
+        reap_window(false);
+#ifdef __linux__
+        if (ready && !access(RUN "/reopen", F_OK)) {
+            stamp("New KUAL session requested");
+            stopped = 1;
+            break;
+        }
+#endif
+        if (turn && now_ms() >= turn_deadline) finish_turn(CANCEL);
         if (retry_at && now_ms() >= retry_at) {
             retry_at = 0;
             retried = true;
-            navigate = send_command("Page.navigate", param("url", SITE "shelf"));
+            open_shelf();
         }
         if (deadline && now_ms() >= deadline) {
-            fprintf(stderr, "%s timeout\n", navigate ? "WeRead page" : "System browser pipe");
+            const char *stage = !pipe_ready ? "System browser pipe" : !attach ? "Browser page discovery" :
+                                !*session ? "Browser page attachment" : !navigate ? "Reader script" : "WeRead page";
+            fprintf(stderr, "%s timeout\n", stage);
+            int pending;
+            if (!pipe_ready && ioctl(output, FIONREAD, &pending) == 0)
+                fprintf(stderr, "Initial request %s\n", pending ? "still queued" : "consumed");
             break;
         }
         struct pollfd fd = {input, POLLIN, 0};
@@ -348,7 +643,7 @@ static bool run(void) {
         if (rc < 0 || used == LIMIT) break;
         if (!rc) continue;
         ssize_t n = read(input, buf + used, LIMIT - used);
-        if (n <= 0) break;
+        if (n <= 0) { fprintf(stderr, "System browser pipe closed\n"); break; }
         size_t start = 0, end = used + n;
         char *term;
         while ((term = memchr(buf + used, 0, end - used))) {
@@ -367,28 +662,79 @@ static bool run(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2 || strcmp(argv[1], BROWSER)) return 2;
+    for (int i = 2; i < argc; i++) {
+        unsigned w, h;
+        char extra;
+        if (sscanf(argv[i], "--content-shell-host-window-size=%4ux%4u%c", &w, &h, &extra) == 2) {
+            screen_width = w;
+            screen_height = h;
+        }
+    }
+    window_enabled = !getenv("WB_NO_WINDOW");
+    unsetenv("WB_NO_WINDOW");
     const char *steps = getenv("WB_MTK_STEPS");
-    mtk = steps && !strcmp(steps, "12");
+    mtk = window_enabled && steps && !strcmp(steps, "12");
     unsetenv("WB_MTK_STEPS");
     fprintf(stderr, "%s\n", mtk ? "MTK swipe supported (12-step default)" : "MTK swipe unavailable");
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGHUP, stop);
+#ifdef __linux__
+    pid_t launcher = getppid();
+    if (launcher == 1 || prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0) || getppid() != launcher) return 1;
+#endif
+    int64_t started = now_ms();
     pid_t child = launch(argv + 1);
     if (child <= 0) return 1;
+    fprintf(stderr, "Plugin browser started pid=%ld\n", (long)child);
     bool ok = run();
-    finish_turn("cancel");
-    if (*session && !failed) {
+    finish_turn(CANCEL);
+    // USB export can detach /mnt/us during the browser's close grace
+    // period. Let the resident X client undo fullscreen while still alive.
+    if (control >= 0) {
+        stamp("Restoring Kindle UI before browser close");
+        stamp(display(exit_home ? RESTORE_HOME : RESTORE) ?
+              "Kindle UI restored" : "Launcher recovery required");
+    }
+    reap_window(true);
+    if (pipe_ready && !failed) {
         *session = 0;
+        stamp("Requesting Browser.close");
         send_command("Browser.close", NULL);
     }
-    close(input); close(output);
+    // Leave the reply pipe open while Chromium shuts down and flushes its
+    // profile. Only signal our unreaped child if it misses the deadline.
+    int flags = fcntl(input, F_GETFL);
+    bool drain = flags >= 0 && !fcntl(input, F_SETFL, flags | O_NONBLOCK);
+    bool reaped = false;
     for (int i = 0; i <= 60; i++) {
-        pid_t rc = waitpid(child, NULL, WNOHANG);
-        if (rc == child || (rc < 0 && errno == ECHILD)) break;
-        if (i == 30) kill(child, SIGTERM);
-        if (i == 60) { kill(child, SIGKILL); waitpid(child, NULL, 0); break; }
+        char pending[4096];
+        if (drain) for (int n = 0; n < 16 && read(input, pending, sizeof pending) > 0; n++) {}
+        int status;
+        if (i == 60) {
+            stamp("Browser exit timeout, sending KILL");
+            kill(child, SIGKILL);
+        }
+        pid_t rc;
+        do { rc = waitpid(child, &status, i == 60 ? 0 : WNOHANG); } while (rc < 0 && errno == EINTR);
+        if (rc < 0) break;
+        if (rc == child) {
+            reaped = true;
+            if (WIFSIGNALED(status) || WIFEXITED(status))
+                fprintf(stderr, "Browser %s %d at %lldms%s\n",
+                        WIFSIGNALED(status) ? "signal" : "exit",
+                        WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status),
+                        (long long)(now_ms() - started), i > 30 ? " (controller cleanup)" : "");
+            break;
+        }
+        if (i == 30) {
+            stamp("Browser still running, sending TERM");
+            kill(child, SIGTERM);
+        }
         usleep(50000);
     }
+    close(input); close(output);
+    if (!reaped) { fprintf(stderr, "Browser reap failed\n"); ok = false; }
+    else stamp("Browser reaped");
     fprintf(stderr, "%s\n", ok ? "Session closed" : "System browser session ended before exit");
     return ok ? 0 : 1;
 }

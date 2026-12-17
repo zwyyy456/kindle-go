@@ -4,17 +4,101 @@
       !location.pathname.startsWith('/wrwebsimplenjlogic/')) return;
 
   const notify = window.wbDisplay;
+  // Capture the viewport seen by the document before the site's scripts run.
+  notify('initial:' + innerWidth + 'x' + innerHeight);
   const reader = /^\/wrwebsimplenjlogic\/reader(\/|$)/.test(location.pathname);
+  // Start transferring the book-only script while this document loads.
+  // Install it once both the DOM and the script are available.
+  const typesetting = reader && new Promise(resolve => {
+    window.__wbBookScript = fn => {
+      delete window.__wbBookScript;
+      resolve(fn);
+    };
+    notify('load-beauty');
+  });
   const key = 'wb_paperwhite_swipe_v1';
   const timingKey = 'wb_paperwhite_swipe_timing_v1';
   const signal = window.wbTurn;
+  const checkPaintOnDevice = /* X11_PAINT */ false;
   let swipe = false, timing = 'touch', start, pending, serial = 0;
   try {
     swipe = typeof signal === 'function' && localStorage.getItem(key) === 'on';
     if (localStorage.getItem(timingKey) === 'paint') timing = 'paint';
   } catch (_) {}
   const exit = () => notify('exit');
+  const shelf = () => location.assign('/wrwebsimplenjlogic/shelf');
   const layer = () => document.getElementById('readerContentRenderContainer');
+
+  // All browser metrics use this document's navigation start. Report only
+  // durations; neither resource URLs nor rendered content cross the pipe.
+  function measurePage() {
+    const perf = window.performance;
+    if (!perf || !perf.now) return;
+    const sent = new Set();
+    function mark(name, ms) {
+      if (sent.has(name) || !Number.isFinite(ms) || ms < 0 || ms > 999999) return;
+      sent.add(name);
+      notify('perf:' + name + ':' + Math.round(ms));
+    }
+    function network() {
+      const entry = perf.getEntriesByType && perf.getEntriesByType('navigation')[0];
+      const nav = entry || perf.timing;
+      if (!nav) return;
+      const start = entry ? 0 : nav.navigationStart;
+      for (const key of ['requestStart', 'responseStart', 'responseEnd', 'domInteractive']) {
+        if (nav[key] > 0) mark(key, nav[key] - start);
+      }
+      mark('dnsDuration', nav.domainLookupEnd - nav.domainLookupStart);
+      mark('connectDuration', nav.connectEnd - nav.connectStart);
+    }
+    function paints() {
+      if (!perf.getEntriesByType || sent.has('firstContentfulPaint')) return;
+      for (const item of perf.getEntriesByType('paint')) {
+        if (item.name === 'first-paint') mark('firstPaint', item.startTime);
+        if (item.name === 'first-contentful-paint') mark('firstContentfulPaint', item.startTime);
+      }
+    }
+    // FCP can be just a loading indicator. Separately sample the first
+    // visible book-sized image or laid-out text layer, without forcing a
+    // synchronous layout in the page's own render handler.
+    let timer, paintTimer;
+    const started = perf.now();
+    function content() {
+      if (document.hidden) return;
+      paints();
+      const key = reader ? 'textVisible' : 'coverVisible';
+      const elements = reader ? [layer()] : document.images;
+      for (let i = 0; i < elements.length && i < 24; i++) {
+        const el = elements[i];
+        if (!el || (reader ? !el.firstElementChild : !el.complete || !el.naturalWidth)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 40 || rect.height < 50 || rect.top >= innerHeight || rect.bottom <= 0 ||
+            rect.left >= innerWidth || rect.right <= 0 || (!reader && rect.height <= rect.width)) continue;
+        const style = getComputedStyle(el);
+        if (style.visibility !== 'hidden' && style.opacity !== '0') {
+          mark(key, perf.now());
+          break;
+        }
+      }
+      if (!sent.has(key) && perf.now() - started < 15000) timer = setTimeout(content, 200);
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+      mark('domContentLoaded', perf.now());
+      network();
+      requestAnimationFrame(() => requestAnimationFrame(content));
+    }, { once: true });
+    window.addEventListener('load', () => {
+      mark('load', perf.now());
+      network();
+      paints();
+      if (!sent.has('firstContentfulPaint')) paintTimer = setTimeout(paints, 1500);
+    }, { once: true });
+    window.addEventListener('pagehide', () => {
+      clearTimeout(timer);
+      clearTimeout(paintTimer);
+    }, { once: true });
+  }
+  try { measurePage(); } catch (_) { /* Metrics must never block navigation. */ }
 
   function finish(turn, action) {
     if (pending !== turn) return;
@@ -38,6 +122,14 @@
     clearTimeout(turn.timeout);
     if (document.hidden || !turn.target.isConnected || layer() !== turn.before) {
       cancel();
+      return;
+    }
+    if (ok && checkPaintOnDevice) {
+      // The X11 helper already has the old frame and is holding the panel.
+      // WeRead may update the current DOM layer in place. Hand off the
+      // direction immediately and let the helper verify the new pixels.
+      try { turn.target.dispatchEvent(turn.click); }
+      finally { finish(turn, document.hidden ? 'cancel' : turn.direction); }
       return;
     }
     if (ok) {
@@ -74,7 +166,7 @@
       try { localStorage.setItem(key, swipe ? 'on' : 'off'); } catch (_) {}
     },
     refresh() { cancel(); requestAnimationFrame(() => requestAnimationFrame(() => notify('full'))); },
-    exit
+    shelf, exit
   };
 
   const arrowButton = el => el.closest('#readerToolBar_nextPage,#readerToolBar_prevPage');
@@ -87,7 +179,7 @@
   // 0.2.0 arms the next draw at touchend. Leave the original click intact.
   function touchStart(e) {
     start = null;
-    if (timing !== 'touch' || !swipe || !e.isTrusted || e.touches.length !== 1 ||
+    if (document.getElementById('wb-navigation') || timing !== 'touch' || !swipe || !e.isTrusted || e.touches.length !== 1 ||
         document.hidden || !layer() || !e.target.closest) return;
     if (!arrowButton(e.target) && e.target.closest('#wb-root,#readerToolBar,#wb-native-action,button,a,input,select,textarea')) return;
     const touch = e.touches[0];
@@ -140,32 +232,106 @@
     }, true);
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
-    // A way back even if WeRead has removed its native toolbar.
-    let hold;
-    const cancel = () => clearTimeout(hold);
-    document.addEventListener('touchstart', e => {
-      cancel();
-      if (!e.isTrusted || e.touches.length !== 1) return;
-      const point = e.touches[0];
-      if (point.clientX < 50 && point.clientY < 50) hold = setTimeout(exit, 1800);
-    }, true);
-    ['touchend', 'touchmove', 'touchcancel', 'visibilitychange'].forEach(event =>
-      document.addEventListener(event, cancel, true));
-    if (reader) {
-      installBeauty();
-      listen();
-    } else {
-      const close = document.createElement('button');
-      close.textContent = '退出';
-      close.style.cssText = 'position:fixed;right:6px;top:6px;z-index:2147483647;padding:6px 12px;background:white;color:black;border:1px solid;font-size:16px';
-      close.onclick = exit;
-      document.body.appendChild(close);
+  function navigation() {
+    // Leave the full viewport to WeRead. Holding the corner only opens
+    // the menu, never exits a book or changes pages.
+    let timer, point, menu, outside;
+    function cancelHold() {
+      clearTimeout(timer);
+      point = null;
     }
-    notify('ready');
-  }, { once: true });
-
-  function installBeauty() {
-    /* SHARED_READER */
+    function dismiss() {
+      menu.remove();
+      menu = null;
+    }
+    function show() {
+      cancelHold();
+      cancel();
+      menu = document.createElement('div');
+      menu.id = 'wb-navigation';
+      menu.setAttribute('role', 'dialog');
+      menu.setAttribute('aria-label', '阅读导航');
+      menu.style.cssText = 'position:fixed;bottom:0;left:0;right:0;display:flex;padding:12px;background:white;border-top:2px solid black;z-index:2147483647';
+      function button(text, action) {
+        const el = document.createElement('button');
+        el.style.cssText = 'flex:1;margin:4px;padding:12px 0;font:bold 18px sans-serif;border:1px solid black;background:white;color:black';
+        el.textContent = text;
+        el.onclick = action;
+        menu.appendChild(el);
+      }
+      button('收起', dismiss);
+      if (reader) button('回书架', shelf);
+      button('退出到 Kindle', exit);
+      document.body.appendChild(menu);
+    }
+    window.addEventListener('touchstart', e => {
+      cancelHold();
+      outside = menu && !menu.contains(e.target);
+      if (outside) e.stopImmediatePropagation();
+      if (menu || !e.isTrusted || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (t.clientX >= 50 || t.clientY >= 50) return;
+      point = t;
+      timer = setTimeout(show, 1200);
+    }, true);
+    window.addEventListener('touchmove', e => {
+      const t = e.touches[0];
+      if (!t || (point && Math.hypot(t.clientX - point.clientX, t.clientY - point.clientY) > 10)) cancelHold();
+    }, true);
+    window.addEventListener('touchend', e => {
+      cancelHold();
+      if (menu && !menu.contains(e.target)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (outside) dismiss();
+      }
+    }, { capture: true, passive: false });
+    window.addEventListener('contextmenu', e => {
+      if (point || menu) e.preventDefault();
+    }, true);
+    window.addEventListener('click', e => {
+      if (!menu) return;
+      if (!menu.contains(e.target)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        dismiss();
+      }
+    }, true);
+    window.addEventListener('touchcancel', cancelHold, true);
+    document.addEventListener('visibilitychange', cancelHold);
   }
+
+  async function onDocumentReady() {
+    navigation();
+    const viewport = () => notify('viewport:' + innerWidth + 'x' + innerHeight);
+    viewport();
+    window.addEventListener('resize', viewport);
+    if (reader) {
+      notify('reader-script');
+      try { (await typesetting)(); }
+      catch (_) { notify('layout-error'); return; }
+      listen();
+      // A deferred toolbar can appear after DOMContentLoaded. A script
+      // download or the presence of a book page alone is not readiness.
+      let attempts = 0;
+      function checkAction() {
+        const action = document.getElementById('wb-native-action');
+        if (action && typeof action.onclick === 'function' && action.offsetWidth && action.offsetHeight) {
+          notify('ready');
+        } else if (++attempts < 80) {
+          setTimeout(checkAction, 250);
+        } else {
+          notify('layout-error');
+        }
+      }
+      checkAction();
+    } else {
+      notify('ready');
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', onDocumentReady, { once: true });
+  } else onDocumentReady();
+
 })();

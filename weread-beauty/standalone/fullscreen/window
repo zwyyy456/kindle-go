@@ -1,0 +1,4 @@
+#!/bin/sh
+# reader opens this process with its private socket on fd 3.
+export LD_LIBRARY_PATH=/mnt/us/koreader/libs
+exec /mnt/us/koreader/luajit ./screen.lua session

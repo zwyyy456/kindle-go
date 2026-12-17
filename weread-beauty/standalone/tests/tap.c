@@ -9,3 +9,14 @@
             cJSON_AddArrayToObject(end, "touchPoints");
             send_command("Input.dispatchTouchEvent", end);
         }
+        if (!strcmp(action, "hold") || !strcmp(action, "release")) {
+            cJSON *args = param("type", !strcmp(action, "hold") ? "touchStart" : "touchEnd");
+            cJSON *points = cJSON_AddArrayToObject(args, "touchPoints");
+            if (!strcmp(action, "hold")) {
+                cJSON *point = cJSON_CreateObject();
+                cJSON_AddNumberToObject(point, "x", 22);
+                cJSON_AddNumberToObject(point, "y", 24);
+                cJSON_AddItemToArray(points, point);
+            }
+            send_command("Input.dispatchTouchEvent", args);
+        }

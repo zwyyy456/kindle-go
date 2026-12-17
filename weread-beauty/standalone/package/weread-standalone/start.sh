@@ -1,74 +1,186 @@
 #!/bin/sh
+# Launch only the stock browser. Optional display features are probed below.
 set -eu
-cd /mnt/us/weread-standalone
-unset LD_PRELOAD LD_LIBRARY_PATH
-export DISPLAY=:0
 umask 077
-
+cd /mnt/us/weread-standalone/fullscreen
+unset LD_PRELOAD LD_LIBRARY_PATH WB_MTK_STEPS WB_NO_WINDOW
+export DISPLAY=:0
+stamp() {
+    read -r uptime idle </proc/uptime
+    echo "Time $uptime $1" >&2
+}
+run=/tmp/weread-fullscreen
+if [ "${1:-}" != locked ]; then
+    echo 'F5.6 KUAL entry' >entry.log
+    exec ./lifecycle 2>>entry.log
+fi
+if [ -f last-run.log ]; then mv -f last-run.log previous-run.log; fi
+exec 2>last-run.log
+echo 'WeRead fullscreen F5.6' >&2
+stamp 'KUAL entry'
 fail() {
     echo "$1" >&2
-    eips 1 1 "WeRead: $1" || :
+    eips 1 1 "WeRead: $1" >/dev/null 2>&1 || :
     exit 1
 }
-
-IFS= read -r version < /etc/version.txt
-[ "$version" = "System Software Version: 040-juno_1902_malbec_bellatrix-467076" ] || fail "Requires KPW5 5.19.2"
-case "$(cut -c4-6 /proc/usid)" in
-    1Q0|1PX|1VD|21A|2BJ|2DK|1LG|219|2BH) ;;
-    *) fail "Requires Paperwhite 5" ;;
-esac
-[ "$(id -u)" = 0 ] || fail "Use a privileged scriptlet or KUAL"
-[ -x ./reader ] && [ -r ./session.so ] && [ -s ./page.js ] && [ -s ./display.sh ] || fail "Incomplete install"
-[ ! -e engine ] || fail "Remove old weread-standalone folder first"
-bin=/usr/bin/chromium/bin/kindle_browser
-[ -x "/chroot$bin" ] || fail "Eject USB and wait for the browser"
-for exe in /proc/[0-9]*/exe; do
-    [ ! "$exe" -ef "/chroot$bin" ] || fail "Close Web Browser first"
-done
-
-matches() {
-    digest=$(sha256sum "$1" 2>/dev/null) && [ "${digest%% *}" = "$2" ]
+[ "$(id -u)" = 0 ] || fail 'Use privileged KUAL'
+[ -x ./reader ] && [ -s ../pipe.so ] && [ -s page.js ] && [ -s beauty.js ] || fail 'Incomplete install'
+command -v lipc-set-prop >/dev/null || fail 'Missing browser activation service'
+[ -x /chroot/usr/bin/chromium/bin/kindle_browser ] || fail 'Stock chroot browser unavailable'
+[ -s /chroot/usr/bin/chromium/bin/libchromium.so ] || fail 'Browser library unavailable'
+screen() {
+    LD_LIBRARY_PATH=/mnt/us/koreader/libs /mnt/us/koreader/luajit ./screen.lua "$1"
 }
-check() {
-    matches "$1" "$2" || fail "Unsupported browser build"
+background() {
+    title=$(lipc-get-prop com.lab126.winmgr getActiveAppTitle 2>/dev/null) || title=
+    app=$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null) || app=
+    case "$title $app" in *com.lab126.browser*) return 1 ;; esac
+    case "$title $app" in *"_N:application"*|*com.lab126.*) return 0 ;; esac
+    return 1
 }
-check /usr/bin/browser 9feb9fc9f8aa613b508ca621c3dffadfa62b04a8269266c7338eb9f7ed5abc02
-check "/chroot$bin" 7de26c3ea9db02342b5df3d54430e1ee0a2d80b26466e212adfef7064ff9cb14
-check /chroot/usr/bin/chromium/bin/libchromium.so 68dd627bec2f77e2cc4c7319fc14ac4600b8458254001ad698a09686ceaaab91
-
-# The WIPE branch is hardware-backed only when swipeMode is available.
-# Verify the code that supplies the MTK step count without changing global settings.
-export WB_MTK_STEPS=0
-if [ "$(devcap-get-feature -a swipeMode 2>/dev/null)" = 1 ] &&
-    matches /usr/lib/liblab126IGL.so.1.0 f4f199a866a87954638c5dd5770bdfff97c01c5aa2e438df0490a734cb1a63d5 &&
-    matches /etc/xdg/awesome/lab126_ligl.lua 82a353c97f44eefba8c003012d82bf3f3a7edb1266b8b11ac27502afb9e5db43 &&
-    matches /etc/xdg/awesome/lab126_flash_triggers.lua ae7bf9b500c10b7fd31a8a9fbdced8745600b0aa2dc644c049294baf8db713fd; then
-    WB_MTK_STEPS=12
-fi
-
-# Keep the verified firmware's exact argument quoting, library paths and UA.
-# Omit the launcher's cache deletion and activity indicator.
-run=/tmp/weread-standalone
-mkdir "$run" 2>/dev/null || fail "Already running or restart needed"
-child=
-cleanup() {
-    trap - EXIT HUP INT TERM
-    if [ -n "$child" ]; then
-        kill "$child" 2>/dev/null || :
-        wait "$child" 2>/dev/null || :
+# Do not open two profiles or send a generic close to the foreground app.
+prepare_browser() {
+    count=0
+    while [ "$count" -lt 4 ]; do
+        state=$(./lifecycle probe) || fail 'Cannot inspect browser'
+        set -- $state
+        echo "Browser check $state" >&2
+        case "$1" in
+            clear) return ;;
+            plugin|controller)
+                ./lifecycle recover "$2" "$3" || fail 'Previous reader still closing' ;;
+            system)
+                if background && ./lifecycle native "$2" "$3"; then
+                    stamp 'Requesting background browser unload via appmgrd'
+                    lipc-set-prop -s com.lab126.appmgrd stop app://com.lab126.browser ||
+                        echo 'Background browser unload unavailable' >&2
+                else
+                    echo 'Protecting foreground or unconfirmed browser' >&2
+                fi
+                ./lifecycle wait "$2" "$3" || fail 'Exit Web Browser with X, then reopen WeRead' ;;
+            unknown)
+                echo 'Waiting for unrecognized browser without signaling it' >&2
+                ./lifecycle wait "$2" "$3" || fail 'Exit Web Browser with X, then reopen WeRead' ;;
+            *) fail 'Browser check failed' ;;
+        esac
+        count=$((count+1))
+    done
+    fail 'Browser changed during recovery'
+}
+restore_ui() {
+    ok=yes
+    if [ -s "$run/bars" ]; then
+        screen restore && rm -f "$run/bars" || ok=no
     fi
-    rmdir "$run"
+    if lipc-set-prop com.lab126.pillow disableEnablePillow enable; then
+        echo 'Pillow enabled' >&2
+        rm -f "$run/pillow"
+    else
+        echo 'Pillow enable failed' >&2
+        ok=no
+    fi
+    [ "$ok" = yes ]
+}
+prepare_browser
+if ! mkdir "$run" 2>/dev/null; then
+    [ -d "$run" ] && [ ! -L "$run" ] || fail 'Invalid session directory'
+    stamp 'Recovering previous session directory'
+    if [ -f "$run/pillow" ] || [ -f "$run/bars" ]; then
+        restore_ui || fail 'Previous display recovery failed'
+    fi
+    rm -f "$run/no-display" "$run/args" "$run/ready" "$run/reopen"
+fi
+child=
+watch=
+timer=
+restore=
+cleanup() {
+    trap - EXIT
+    trap '' INT TERM HUP
+    set +e
+    for task in "$timer" "$watch"; do
+        if [ -n "$task" ]; then
+            kill "$task" 2>/dev/null
+            wait "$task" 2>/dev/null
+        fi
+    done
+    if [ -n "$child" ]; then
+        kill -TERM "$child" 2>/dev/null
+        wait "$child"
+        echo "Controller exit $?" >&2
+    fi
+    if [ -n "$restore" ] && { [ -f "$run/pillow" ] || [ -f "$run/bars" ]; }; then
+        restore_ui || echo 'Display recovery pending' >&2
+        if [ -z "$child" ]; then
+            lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home || echo 'Home request failed' >&2
+        fi
+    fi
+    rm -f "$run/no-display" "$run/args" "$run/ready" "$run/reopen"
+    rmdir "$run" || echo 'Kept session journal for next launch' >&2
+    stamp 'Launcher cleanup complete'
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-launch=$(
-sed -n -e '/^export XDG_CONFIG_HOME=/p' -e '/^export LD_LIBRARY_PATH=/p' \
-    -e '/^exec chroot \/chroot /,$ { s|^exec chroot /chroot |exec ./reader |; s/cord=0,215/cord=0,0/; p; }' \
-    /usr/bin/browser
-)
-/bin/sh -c "$launch" </dev/null >/dev/null 2>last-run.log &
+awk -f ./browser.awk /usr/bin/browser >"$run/args" || fail 'Incompatible browser launcher'
+set -- /usr/bin/chromium/bin/kindle_browser
+while IFS= read -r arg; do set -- "$@" "$arg"; done <"$run/args"
+stamp 'Browser capabilities checked'
+
+if [ "$(devcap-get-feature -a swipeMode 2>/dev/null)" = 1 ]; then
+    export WB_MTK_STEPS=12
+fi
+size=
+if [ -x ./window ] && [ -x /mnt/us/koreader/luajit ]; then
+    size=$(screen before) || size=
+fi
+case "$size" in
+    ''|*[!0-9x]*)
+        export WB_NO_WINDOW=1
+        unset WB_MTK_STEPS
+        echo 'X11 helper unavailable, using stock browser layout' >&2 ;;
+    *)
+        set -- "$@" --content-shell-host-window-cord=0,0 "--content-shell-host-window-size=$size"
+        if [ -f "$run/no-display" ]; then unset WB_MTK_STEPS; fi ;;
+esac
+# Do not inherit the session lock in the browser or the long-lived watchers.
+owner=$$
+(
+    trap - EXIT
+    lipc-wait-event com.lab126.powerd goingToScreenSaver,readyToSuspend,usbConfigured >/dev/null &
+    listener=$!
+    trap 'kill "$listener" 2>/dev/null || :; exit 0' TERM HUP INT
+    if wait "$listener"; then
+        stamp 'USB or suspend requested'
+        kill -TERM "$owner" 2>/dev/null || :
+    else
+        echo 'Power listener unavailable' >&2
+    fi
+) 9>&- &
+watch=$!
+if [ -z "${WB_NO_WINDOW:-}" ]; then
+    restore=yes
+    : >"$run/pillow"
+    lipc-set-prop com.lab126.pillow disableEnablePillow disable && echo 'Pillow disabled' >&2 || echo 'Pillow unavailable' >&2
+fi
+stamp 'Launching browser'
+XDG_CONFIG_HOME=/mnt/us/system/browser/ \
+LD_LIBRARY_PATH=/usr/bin/chromium/lib:/usr/bin/chromium/usr/lib:/usr/lib/ \
+    ./reader "$@" 9>&- </dev/null >/dev/null &
 child=$!
+(
+    trap - EXIT INT HUP TERM
+    sleep 60 &
+    countdown=$!
+    trap 'kill "$countdown" 2>/dev/null || :; exit 0' TERM HUP INT
+    wait "$countdown" || exit 0
+    if [ "/proc/$child/exe" -ef ./reader ] && [ ! -f "$run/ready" ]; then
+        echo 'Startup timed out, closing controller' >&2
+        kill -TERM "$child" 2>/dev/null || :
+    fi
+) 9>&- &
+timer=$!
 result=0
 wait "$child" || result=$?
 child=
-[ "$result" = 0 ] || fail "See weread-standalone/last-run.log"
+echo "Controller exit $result" >&2
+exit "$result"

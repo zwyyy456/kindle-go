@@ -11,7 +11,19 @@ const byId = id => document.getElementById(id);
 const panel = () => byId('wb-native-action').click();
 const selected = mode => byId('wb-swipe-' + mode).classList.contains('wb-btn-dark');
 let count = Number(sessionStorage.getItem('resume') || 0);
-window.addEventListener('load', () => {
+window.addEventListener('load', async () => {
+  for (let tries = 0; tries < 100 && !byId("wb-native-action"); tries++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  if (!byId('wb-native-action') || !byId('wb-native-action').offsetWidth) return;
+  // WeRead can replace its complete toolbar after loading the chapter.
+  if (count === 6) {
+    const old = byId('readerToolBar');
+    const bar = old.cloneNode(false);
+    old.replaceWith(bar);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    if (!bar.querySelector('#wb-native-action') || document.querySelectorAll('#wb-native-action').length !== 1) return;
+  }
   panel();
   if (!byId('wb-inkMargin-inc')) return;
   if (typeof window.wbTurn !== 'function') {
@@ -35,7 +47,7 @@ byId('readerContent').addEventListener('click', e => {
   if (count >= 3 && count <= 5 && e.isTrusted) throw new Error('Page changed before display was armed');
   if ((count <= 2 || count >= 7) && !e.isTrusted) throw new Error('Native click was intercepted');
   if (count === 5) {
-    // End of chapter: no replacement. The signal must be cancelled.
+    // No replacement. The Kindle helper checks for unchanged pixels.
     setTimeout(() => wbDisplay('tap-right'), 500);
     return;
   }
@@ -64,7 +76,7 @@ byId('readerContent').addEventListener('click', e => {
       return wbDisplay('tap-right');
     }
     byId('wb-act-refresh-now').click();
-    setTimeout(() => { panel(); byId('wb-quit').click(); }, 500);
+    setTimeout(() => { panel(); byId('wb-shelf').click(); }, 500);
   }, 450);
 });
 </script>

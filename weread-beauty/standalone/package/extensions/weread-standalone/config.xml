@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <extension>
   <information>
-    <name>WeRead Standalone</name>
-    <version>0.4.0</version>
+    <name>weread-web-optimize</name>
+    <version>0.5.6</version>
     <author>Kindle WeRead Beauty</author>
     <id>weread-standalone</id>
   </information>
