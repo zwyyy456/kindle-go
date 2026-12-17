@@ -1885,12 +1885,15 @@
           renderPanel();
         });
       }
-      tools += button('quit', '退出阅读', false, paperwhite.exit);
     } else if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
         (doc.webkitFullscreenEnabled && doc.documentElement.webkitRequestFullscreen && doc.webkitExitFullscreen)) {
       tools += button('fullscreen', inFullscreen() ? '\u9000\u51fa\u5168\u5c4f' : '\u5168\u5c4f', false, toggleFullscreen);
     }
     html += row('\u663e\u793a', tools);
+    if (paperwhite) {
+      html += row('导航', button('shelf', '回书架', false, paperwhite.shelf) +
+        button('quit', '退出到 Kindle', false, paperwhite.exit));
+    }
     root.innerHTML = html + '</div>';
     for (var key in handlers) {
       if (handlers.hasOwnProperty(key)) { bindAction(doc.getElementById('wb-' + key), handlers[key]); }
@@ -2221,6 +2224,12 @@
       var curUrl = win.location.href;
       var changed = (curUrl !== state.lastUrl);
 
+      // The ink reader can replace its toolbar without changing the URL.
+      if (!changed && state.mode === 'native') {
+        var bar = doc.getElementById('readerToolBar');
+        var action = doc.getElementById('wb-native-action');
+        if (!action || action.parentNode !== (bar || doc.body)) { updateFooter(); }
+      }
       if (!changed && state.mode === 'native' && state.cfg.enabled && inkFonts[inkIndex] && inkFonts[inkIndex].system) {
         watchSystemGlyphs(doc.getElementById('readerContentRenderContainer'));
       }
