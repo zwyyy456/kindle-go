@@ -704,8 +704,24 @@
     setStyleEl('wb-ui-base-style', css);
   }
 
+  var inkToolbar = null;
+  var toolbarObserver = null;
+
   function applyReaderStyles() {
     var c = state.cfg;
+    var toolbar = state.mode === 'native' ? doc.getElementById('readerToolBar') : null;
+    if (inkToolbar !== toolbar) {
+      if (toolbarObserver) { toolbarObserver.disconnect(); }
+      inkToolbar = toolbar;
+      if (toolbar && win.MutationObserver) {
+        if (!toolbarObserver) {
+          toolbarObserver = new win.MutationObserver(function () {
+            if (state.cfg.enabled) { applyReaderStyles(); }
+          });
+        }
+        toolbarObserver.observe(toolbar, {attributes: true, attributeFilter: ['style']});
+      }
+    }
     var systemFace = state.mode === 'native' && c.enabled && inkFonts[inkIndex] && inkFonts[inkIndex].system;
     watchSystemGlyphs(systemFace ? doc.getElementById('readerContentRenderContainer') : null);
     if (inkWipe && (!c.enabled || state.mode !== 'native')) { inkWipe.stop(); }
@@ -722,7 +738,6 @@
       var nativeStyle = '';
       // The expanded toolbar gets extra bottom padding after pagination. Move
       // only that blank area out of view so it cannot cover the last lines.
-      var toolbar = doc.getElementById('readerToolBar');
       var extra = toolbar && parseFloat(toolbar.style.paddingBottom);
       if (extra > 0 && isFinite(extra)) {
         nativeStyle += '#readerToolBar.readerToolBar_Expand{bottom:-' + extra + 'px !important;}';
@@ -2094,7 +2109,8 @@
       if (!changed && state.mode === 'native') {
         var bar = doc.getElementById('readerToolBar');
         var action = doc.getElementById('wb-native-action');
-        if (!action || action.parentNode !== (bar || doc.body)) { updateFooter(); }
+        if (bar !== inkToolbar) { applyReaderStyles(); }
+        if (!action || !action.onclick || action.parentNode !== (bar || doc.body)) { updateFooter(); }
       }
       if (!changed && state.mode === 'native' && state.cfg.enabled && inkFonts[inkIndex] && inkFonts[inkIndex].system) {
         watchSystemGlyphs(doc.getElementById('readerContentRenderContainer'));
@@ -2157,12 +2173,6 @@
 
     applyAll(false);
     if (state.mode === 'native' && state.cfg.enabled) { loadInkFace(false); }
-    var toolbar = doc.getElementById('readerToolBar');
-    if (state.mode === 'native' && toolbar && win.MutationObserver) {
-      new win.MutationObserver(function () {
-        if (state.mode === 'native' && state.cfg.enabled) { applyReaderStyles(); }
-      }).observe(toolbar, {attributes: true, attributeFilter: ['style']});
-    }
     startWatcher();
   }
 

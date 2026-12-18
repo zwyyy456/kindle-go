@@ -312,6 +312,14 @@ function run() {
       }
       return appendItem.call(this, item);
     };
+    let poll;
+    win.setInterval = fn => { poll = fn; return 1; };
+    const styles = new Map();
+    win.MutationObserver = class {
+      constructor(fn) { this.fn = fn; }
+      observe(el) { this.el = el; styles.set(el, this.fn); }
+      disconnect() { styles.delete(this.el); }
+    };
     vm.runInNewContext(decodedFull, win);
     const glyph = append(glyphs, 'sample');
     glyph.className = 'wr_abs';
@@ -330,6 +338,16 @@ function run() {
     assert(!bar.className.includes('wb-compact'), 'restore native spacing after rotation');
     listeners.click({clientX: 500, target: glyph});
     assert.strictEqual(api.getState().panelOpen, false);
+    scroll.removeChild(bar);
+    const replacement = append(scroll, 'readerToolBar');
+    replacement.style.paddingBottom = '42px';
+    append(replacement, 'wb-native-action'); // A cloned node has no click handler.
+    poll();
+    const css = () => doc.getElementById('wb-reader-style').textContent;
+    assert(css().includes('bottom:-42px') && !styles.has(bar));
+    replacement.style.paddingBottom = '64px';
+    styles.get(replacement)();
+    assert(css().includes('bottom:-64px'));
     doc.getElementById('wb-native-action').onclick();
     const panel = doc.getElementById('wb-root').innerHTML;
     assert(!panel.includes('wb-native-font') && !panel.includes('调整字号'));
