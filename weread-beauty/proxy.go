@@ -84,6 +84,14 @@ func (p *proxy) leave(ip netip.Addr) {
 	}
 }
 
+// The configured endpoint always includes a port. Browsers may omit the
+// scheme's default port independently in Host, Origin and Referer.
+func (p *proxy) sameOrigin(origin string) bool {
+	return origin == p.origin ||
+		strings.HasPrefix(origin, "http://") && origin+":80" == p.origin ||
+		strings.HasPrefix(origin, "https://") && origin+":443" == p.origin
+}
+
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.requests.Add(1)
 	h := w.Header()
@@ -98,17 +106,26 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sources := r.Header.Values("Origin")
 	if err != nil || (!addr.Addr().IsPrivate() && !addr.Addr().IsLoopback()) ||
-		!p.network.Contains(addr.Addr()) || scheme+"://"+r.Host != p.origin ||
-		len(sources) > 1 || len(sources) == 1 && sources[0] != p.origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" ||
-		(r.Referer() != "" && !strings.HasPrefix(r.Referer(), p.origin+"/")) {
+		!p.network.Contains(addr.Addr()) || !p.sameOrigin(scheme+"://"+r.Host) ||
+		len(sources) > 1 || len(sources) == 1 && !p.sameOrigin(sources[0]) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		http.Error(w, "Forbidden", 403)
 		return
+	}
+	var refPath string
+	if ref := r.Referer(); ref != "" {
+		rest, validScheme := strings.CutPrefix(ref, scheme+"://")
+		host, path, hasPath := strings.Cut(rest, "/")
+		if !validScheme || !hasPath || !p.sameOrigin(scheme+"://"+host) {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		refPath = "/" + path
 	}
 	if r.Method != "GET" && r.Method != "HEAD" && r.Method != "POST" {
 		http.Error(w, "Method not allowed", 405)
 		return
 	}
-	if r.Method == "POST" && len(sources) == 0 && r.Referer() == "" {
+	if r.Method == "POST" && len(sources) == 0 && refPath == "" {
 		http.Error(w, "Missing origin", 403)
 		return
 	}
@@ -157,7 +174,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	p.forward(w, r, cdn)
+	p.forward(w, r, cdn, refPath)
 }
 
 func cleanPath(s string) bool {
@@ -188,7 +205,7 @@ func localLocation(base *url.URL, value string) (string, error) {
 	return u.RequestURI(), nil
 }
 
-func (p *proxy) forward(w http.ResponseWriter, r *http.Request, cdn bool) {
+func (p *proxy) forward(w http.ResponseWriter, r *http.Request, cdn bool, refPath string) {
 	target := *r.URL
 	target.Scheme = "https"
 	target.Host = mainHost
@@ -238,8 +255,8 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, cdn bool) {
 		if r.Header.Get("Origin") != "" {
 			req.Header.Set("Origin", "https://"+mainHost)
 		}
-		if r.Referer() != "" {
-			req.Header.Set("Referer", "https://"+mainHost+strings.TrimPrefix(r.Referer(), p.origin))
+		if refPath != "" {
+			req.Header.Set("Referer", "https://"+mainHost+refPath)
 		}
 	}
 	p.upstream.Add(1)

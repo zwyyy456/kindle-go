@@ -163,6 +163,7 @@ func TestRoutes(t *testing.T) {
 	for _, mutate := range []func(*http.Request){
 		func(r *http.Request) { r.RemoteAddr = "192.168.0.1:1010" },
 		func(r *http.Request) { r.Host = "example.org" },
+		func(r *http.Request) { r.Host = "127.0.0.1" }, // Non-default port is required.
 		func(r *http.Request) { r.Header.Set("Origin", "https://example.org") },
 		func(r *http.Request) { r.Header.Set("Referer", p.origin+".other/") },
 	} {
@@ -271,6 +272,51 @@ func TestEmbeddedInkFontOnColdAndCachedReader(t *testing.T) {
 	}
 	if p.upstream.Load() != 1 {
 		t.Fatal("reader script was not cached")
+	}
+}
+
+func TestProxyDefaultPorts(t *testing.T) {
+	const host = "127.0.0.1"
+	const page = "/wrwebsimplenjlogic/reader?chapter=1"
+	for _, tc := range []struct {
+		scheme, port, otherScheme string
+	}{
+		{"http", ":80", "https"},
+		{"https", ":443", "http"},
+	} {
+		t.Run(tc.scheme, func(t *testing.T) {
+			p := trial(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Origin") != "https://"+mainHost || r.Referer() != "https://"+mainHost+page {
+					t.Error("incorrect upstream origin or referer")
+				}
+			})
+			base := tc.scheme + "://" + host
+			p.origin = base + tc.port
+			for _, test := range []struct {
+				host, origin, referer string
+				want                  int
+			}{
+				{host, base, base, 200},
+				{host + tc.port, base, p.origin, 200},
+				{host, p.origin, base, 200},
+				{host + ":8797", base, base, 403},
+				{host, base + ":8797", base, 403},
+				{host, tc.otherScheme + "://" + host, base, 403},
+				{host, base, base + ":8797", 403},
+				{host, base, base + ".example.org", 403},
+			} {
+				r := request("/api/reader")
+				r.Method, r.Host = "POST", test.host
+				if tc.scheme == "http" {
+					r.TLS = nil
+				}
+				r.Header.Set("Origin", test.origin)
+				r.Header.Set("Referer", test.referer+page)
+				if got := serve(p, r).Code; got != test.want {
+					t.Errorf("%+v: got %d", test, got)
+				}
+			}
+		})
 	}
 }
 
