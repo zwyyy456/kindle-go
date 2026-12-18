@@ -2,7 +2,7 @@
 # Launch only the stock browser. Optional display features are probed below.
 set -eu
 umask 077
-cd /mnt/us/weread-standalone/fullscreen
+cd /mnt/us/extensions/weread-standalone/fullscreen
 unset LD_PRELOAD LD_LIBRARY_PATH WB_MTK_STEPS WB_NO_WINDOW
 export DISPLAY=:0
 stamp() {

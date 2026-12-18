@@ -27,18 +27,19 @@ window.addEventListener('load', async () => {
   panel();
   if (!byId('wb-inkMargin-inc')) return;
   if (typeof window.wbTurn !== 'function') {
-    if (!byId('wb-swipe') && !byId('wb-swipe-touch') && !byId('wb-swipe-paint')) byId('wb-quit').click();
+    if (!byId('wb-swipe-off') && !byId('wb-swipe-on') && !byId('wb-swipe-touch') && !byId('wb-swipe-paint')) byId('wb-quit').click();
     return;
   }
   if (!count) {
-    if (!selected('touch') || selected('paint') || !byId('wb-swipe').textContent.includes('关')) return;
-    byId('wb-swipe').click();
+    if (!selected('off') || selected('on') || byId('wb-swipe-touch') || byId('wb-swipe-paint')) return;
+    byId('wb-swipe-on').click();
+    if (!selected('touch') || selected('paint')) return;
   } else {
-    if (!selected('paint') || selected('touch')) return;
+    if (!selected('on') || selected('off') || !selected('paint') || selected('touch')) return;
     byId('wb-swipe-touch').click();
     if (!selected('touch') || selected('paint')) return;
   }
-  if (!byId('wb-swipe').textContent.includes('开')) return;
+  if (!selected('on') || selected('off')) return;
   window.__WB_KINDLE_BEAUTY__.closePanel();
   setTimeout(() => wbDisplay('tap-right'), 350);
 });
@@ -70,8 +71,8 @@ byId('readerContent').addEventListener('click', e => {
       return wbDisplay('tap-right');
     }
     if (count === 7) {
-      byId('wb-swipe').click();
-      if (!selected('touch') || !byId('wb-swipe').textContent.includes('关')) return;
+      byId('wb-swipe-off').click();
+      if (!selected('off') || selected('on') || byId('wb-swipe-touch') || byId('wb-swipe-paint')) return;
       window.__WB_KINDLE_BEAUTY__.closePanel();
       return wbDisplay('tap-right');
     }

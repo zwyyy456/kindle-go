@@ -1778,33 +1778,46 @@
       renderPanel();
     }));
     html += stepper('\u8fb9\u8ddd', 'inkMargin', inkDraft.inkMargin + ' pt', 2, 2, 28);
-    var tools = button('act-refresh-now', '\u5168\u5237', false, function () { closePanel(); triggerFullRefresh(true); });
+    var fullRefreshBtn = button('act-refresh-now', '\u5168\u5237', false, function () { closePanel(); triggerFullRefresh(true); });
     if (inkWipe) {
       html += row('模拟翻页', wipeButton(0) + wipeButton(4) + wipeButton(6) + wipeButton(8));
     }
     if (paperwhite) {
       if (paperwhite.supported) {
-        html += row('触发时机',
-          button('swipe-touch', '松手时 0.2.0', paperwhite.timing() === 'touch', function () {
-            paperwhite.setTiming('touch');
-            renderPanel();
-          }) + button('swipe-paint', '换页后 0.3.0', paperwhite.timing() === 'paint', function () {
-            paperwhite.setTiming('paint');
-            renderPanel();
+        var swipeOn = !!paperwhite.enabled();
+        html += row('\u7ffb\u9875\u52a8\u753b',
+          button('swipe-off', '\u5173', !swipeOn, function () {
+            if (paperwhite.enabled()) {
+              paperwhite.toggle();
+              renderPanel();
+            }
+          }) + button('swipe-on', '\u5f00', swipeOn, function () {
+            if (!paperwhite.enabled()) {
+              paperwhite.toggle();
+              renderPanel();
+            }
           }));
-        tools += button('swipe', paperwhite.enabled() ? '12 步翻页：开' : '12 步翻页：关', paperwhite.enabled(), function () {
-          paperwhite.toggle();
-          renderPanel();
-        });
+        if (swipeOn) {
+          html += row('触发时机',
+            button('swipe-touch', '松手时 0.2.0', paperwhite.timing() === 'touch', function () {
+              paperwhite.setTiming('touch');
+              renderPanel();
+            }) + button('swipe-paint', '换页后 0.3.0', paperwhite.timing() === 'paint', function () {
+              paperwhite.setTiming('paint');
+              renderPanel();
+            }));
+        }
       }
-    } else if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
-        (doc.webkitFullscreenEnabled && doc.documentElement.webkitRequestFullscreen && doc.webkitExitFullscreen)) {
-      tools += button('fullscreen', inFullscreen() ? '\u9000\u51fa\u5168\u5c4f' : '\u5168\u5c4f', false, toggleFullscreen);
-    }
-    html += row('\u663e\u793a', tools);
-    if (paperwhite) {
-      html += row('导航', button('shelf', '回书架', false, paperwhite.shelf) +
+      html += row('导航', fullRefreshBtn +
+        button('shelf', '回书架', false, paperwhite.shelf) +
         button('quit', '退出到 Kindle', false, paperwhite.exit));
+    } else {
+      var tools = fullRefreshBtn;
+      if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
+          (doc.webkitFullscreenEnabled && doc.documentElement.webkitRequestFullscreen && doc.webkitExitFullscreen)) {
+        tools += button('fullscreen', inFullscreen() ? '\u9000\u51fa\u5168\u5c4f' : '\u5168\u5c4f', false, toggleFullscreen);
+      }
+      html += row('\u663e\u793a', tools);
     }
     root.innerHTML = html + '</div>';
     for (var key in handlers) {

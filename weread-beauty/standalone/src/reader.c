@@ -113,7 +113,7 @@ static pid_t launch(char **argv) {
         // receives controller status, never browser stderr or page data.
         if (!freopen("/dev/null", "w", stderr)) _exit(126);
         if (chroot("/chroot") || chdir("/")) _exit(126);
-        if (setenv("LD_PRELOAD", "/mnt/us/weread-standalone/pipe.so", 1)) _exit(126);
+        if (setenv("LD_PRELOAD", "/mnt/us/extensions/weread-standalone/pipe.so", 1)) _exit(126);
         execv(argv[0], argv);
         _exit(127);
     }

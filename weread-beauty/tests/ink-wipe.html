@@ -66,7 +66,7 @@ async function run() {
   } else {
     byId('wb-native-action').click();
     check(byId(system ? 'wb-wipe-6' : 'wb-wipe-0').classList.contains('wb-btn-dark'), 'initial selection');
-    check(!byId('wb-swipe'), 'no hardware option');
+    check(!byId('wb-swipe') && !byId('wb-swipe-off') && !byId('wb-swipe-on'), 'no hardware option');
     byId('wb-act-close').click();
   }
   if (!system) {

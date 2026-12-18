@@ -12,7 +12,7 @@ const ext = 'package/extensions/weread-standalone/';
 const {items} = JSON.parse(fs.readFileSync(ext + 'menu.json', 'utf8'));
 assert.equal(items.length, 1);
 assert.equal(items[0].name, 'weread-web-optimize');
-assert.equal(items[0].action, '/bin/sh /mnt/us/weread-standalone/fullscreen/start.sh');
+assert.equal(items[0].action, '/bin/sh /mnt/us/extensions/weread-standalone/fullscreen/start.sh');
 assert.match(fs.readFileSync(ext + 'config.xml', 'utf8'), /<name>weread-web-optimize<\/name>/);
 JS
 cat >"$d/browser" <<'BROWSER'
@@ -112,7 +112,7 @@ echo "PASS: parallel navigation, first viewport correction and deferred typesett
 # privilege and executable checks. Do not use host X11 or LIPC.
 cp fullscreen/browser.awk "$d/"
 echo "1.2 0" >"$d/uptime"
-sed -e "s@/proc/uptime@$d/uptime@" -e "s|^cd /mnt/us/weread-standalone/fullscreen|cd '$d'|" \
+sed -e "s@/proc/uptime@$d/uptime@" -e "s|^cd /mnt/us/extensions/weread-standalone/fullscreen|cd '$d'|" \
     -e "s|^run=/tmp/weread-fullscreen|run='$d/lock'|" \
     -e '/^\[ "$(id -u)"/,/^\[ -s \/chroot/d' \
     -e 's@./browser.awk /usr/bin/browser@./browser.awk ./browser@' \
@@ -169,9 +169,9 @@ test "$(./lifecycle probe)" = 'system 42 1234567'
 ./lifecycle native 42 1234567
 if ./lifecycle recover 42 1234567; then exit 1; fi
 if ./lifecycle native 42 1234568; then exit 1; fi
-printf '/mnt/us/weread-standalone/pipe.so.old\n' >proc/42/maps
+printf '/mnt/us/extensions/weread-standalone/pipe.so.old\n' >proc/42/maps
 test "$(./lifecycle probe)" = 'system 42 1234567'
-printf '0000 r-xp 00 1:1 55 /mnt/us/weread-standalone/pipe.so (deleted)\n' >proc/42/maps
+printf '0000 r-xp 00 1:1 55 /mnt/us/extensions/weread-standalone/pipe.so (deleted)\n' >proc/42/maps
 test "$(./lifecycle probe)" = 'plugin 42 1234567'
 if ./lifecycle native 42 1234567; then exit 1; fi
 if ./lifecycle recover 42 1234568; then exit 1; fi

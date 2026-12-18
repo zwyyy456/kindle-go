@@ -533,6 +533,50 @@ function run() {
   }
   console.log('  [PASS] Native weight migration, draft spacing, pagination and disable');
 
+  {
+    const {win, doc} = createFakeDom('dom');
+    let enabled = false;
+    let timing = 'touch';
+    let refreshed = 0;
+    win.__WB_PAPERWHITE__ = {
+      supported: true,
+      enabled: () => enabled,
+      toggle: () => { enabled = !enabled; },
+      timing: () => timing,
+      setTiming: v => { timing = v; },
+      refresh: () => { refreshed++; },
+      shelf: () => {},
+      exit: () => {}
+    };
+    const nodes = {};
+    for (const id of ['readerContentRenderContainer', 'readerToolBar',
+                      'wb-swipe-off', 'wb-swipe-on', 'wb-swipe-touch', 'wb-swipe-paint',
+                      'wb-act-refresh-now', 'wb-shelf', 'wb-quit']) {
+      const el = doc.createElement('div');
+      el.id = id;
+      doc.body.appendChild(el);
+      nodes[id] = el;
+    }
+    vm.runInNewContext(coreCode, win);
+    doc.getElementById('wb-native-action').onclick();
+    const html = () => doc.getElementById('wb-root').innerHTML;
+    assert(html().includes('翻页动画') && html().includes('wb-swipe-off') && html().includes('wb-swipe-on'));
+    assert(!html().includes('触发时机') && !html().includes('wb-swipe-touch') && !html().includes('wb-swipe-paint'));
+    assert(!html().includes('>显示<'));
+    assert(html().includes('>导航<') && html().includes('wb-act-refresh-now') && html().includes('wb-shelf') && html().includes('wb-quit'));
+    nodes['wb-swipe-on'].onclick();
+    assert.strictEqual(enabled, true);
+    assert(html().includes('触发时机') && html().includes('wb-swipe-touch') && html().includes('wb-swipe-paint'));
+    nodes['wb-swipe-paint'].onclick();
+    assert.strictEqual(timing, 'paint');
+    nodes['wb-swipe-off'].onclick();
+    assert.strictEqual(enabled, false);
+    assert(!html().includes('触发时机') && !html().includes('wb-swipe-touch'));
+    nodes['wb-act-refresh-now'].onclick();
+    assert.strictEqual(refreshed, 1);
+  }
+  console.log('  [PASS] Paperwhite panel: page-turn toggle, conditional timing, refresh in navigation');
+
   // The outer reader can supply the font that makes an encoded chapter legible.
   for (const usePageFont of [true, false]) {
     const { win, doc } = createFakeDom('dom');
