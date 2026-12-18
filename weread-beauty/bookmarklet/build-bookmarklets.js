@@ -1,18 +1,10 @@
 #!/usr/bin/env node
-/**
- * Build & sync script for Kindle WeRead Beauty:
- *   1. Copies core/weread-beauty-core.js -> jailbreak/weread-beauty/weread-beauty-core.js
- *   2. Builds full and wipe-only offline bookmarklets
- *   3. Generates bookmarklet/bookmarklet-loader.txt
- *   4. Generates bookmarklet/install-bookmarklet.html
- */
-
+// Build both offline bookmarklets and their installation page.
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const CORE_SRC = path.join(ROOT, 'core', 'weread-beauty-core.js');
-const JB_CORE_DEST = path.join(ROOT, 'jailbreak', 'weread-beauty', 'weread-beauty-core.js');
 
 /**
  * Safe JS minifier (strips comments and unnecessary whitespace while
@@ -135,11 +127,7 @@ function escapeHtmlAttr(s) {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// 1. Sync core.js into jailbreak package
 const coreCode = fs.readFileSync(CORE_SRC, 'utf8');
-fs.writeFileSync(JB_CORE_DEST, coreCode, 'utf8');
-
-// 2. Build Full Bookmarklet
 const fullMin = minifyJs(coreCode);
 const fullBm = toBookmarklet(fullMin);
 fs.writeFileSync(path.join(ROOT, 'bookmarklet', 'bookmarklet-full.txt'), fullBm + '\n', 'utf8');
@@ -151,12 +139,6 @@ const wipeScript = fs.readFileSync(path.join(__dirname, 'wipe.js'), 'utf8')
 const wipeBm = toBookmarklet(minifyJs(wipeScript));
 fs.writeFileSync(path.join(__dirname, 'bookmarklet-wipe.txt'), wipeBm + '\n', 'utf8');
 
-// 3. Build Short LAN Loader Bookmarklet
-const loaderJs = "(function(){var s=document.createElement('script');s.src='http://192.168.1.100:8795/__wb__/core.js?t='+(+new Date());document.body.appendChild(s);})();";
-const loaderBm = 'javascript:' + loaderJs;
-fs.writeFileSync(path.join(ROOT, 'bookmarklet', 'bookmarklet-loader.txt'), loaderBm + '\n', 'utf8');
-
-// 4. Generate install-bookmarklet.html
 const installHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -190,19 +172,11 @@ const installHtml = `<!DOCTYPE html>
     <a class="bm-link" href="${escapeHtmlAttr(fullBm)}">微信读书美化(完整版)</a>
     <textarea readonly onclick="this.select()">${escapeHtmlAttr(fullBm)}</textarea>
   </div>
-
-  <div class="card">
-    <h2>局域网超短加载器（${loaderBm.length} 字节）</h2>
-    <p class="tip">如果你在电脑上运行 <code>python3 server.py --lan</code>，将下方 IP 改为你的电脑局域网 IP 后保存为书签（默认端口 8795）。</p>
-    <textarea readonly onclick="this.select()">${escapeHtmlAttr(loaderBm)}</textarea>
-  </div>
 </body>
 </html>
 `;
 fs.writeFileSync(path.join(ROOT, 'bookmarklet', 'install-bookmarklet.html'), installHtml, 'utf8');
 
 console.log('Build complete:');
-console.log('  synced:', JB_CORE_DEST);
 console.log('  bookmarklet-full.txt:', Buffer.byteLength(fullBm), 'bytes');
 console.log('  bookmarklet-wipe.txt:', Buffer.byteLength(wipeBm), 'bytes');
-console.log('  bookmarklet-loader.txt:', loaderBm.length, 'bytes');

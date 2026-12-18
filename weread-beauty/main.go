@@ -41,7 +41,7 @@ func localNetwork(addr netip.Addr) (netip.Prefix, error) {
 func run() error {
 	listen := flag.String("listen", "", "local IP:port, private IPv4 or loopback (default 127.0.0.1:8797)")
 	publish := flag.String("publish", "", "Docker host private IPv4:port mapped to container port 8797")
-	fonts := flag.String("fonts", "weread-beauty/jailbreak/weread-beauty/fonts/ink", "prepared ink directory, empty for none")
+	fonts := flag.String("fonts", "weread-beauty/fonts/ink", "prepared ink directory, empty for none")
 	cert := flag.String("cert", "", "HTTPS certificate chain")
 	key := flag.String("key", "", "HTTPS private key")
 	flag.Parse()

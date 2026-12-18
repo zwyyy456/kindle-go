@@ -8,7 +8,7 @@ let bridge = read('src/reader.js');
 if (process.argv[3] === '--x11-paint') {
   bridge = bridge.replace('/* X11_PAINT */ false', 'true');
 }
-const tableFile = '../jailbreak/weread-beauty/fonts/ink/fzys-v1.table';
+const tableFile = '../fonts/ink/fzys-v1.table';
 const table = fs.existsSync(path.join(__dirname, tableFile)) ? read(tableFile) : '';
 if (!table) console.warn('No glyph table, using WeRead fonts only');
 if (table && crypto.createHash('sha256').update(table).digest('hex') !==

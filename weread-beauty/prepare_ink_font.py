@@ -12,7 +12,7 @@ from fontTools.ttLib import TTFont
 
 REFERENCE = "https://cdn.weread.qq.com/app/assets/test-font/fzys_reversed.ttf"
 SHA256 = "e1129d381ea3eee6393a86c88d3188fe95c029af2be5537be10fbd8ac1cd9dda"
-OUTPUT = Path(__file__).resolve().parent / "jailbreak/weread-beauty/fonts/ink"
+OUTPUT = Path(__file__).resolve().parent / "fonts/ink"
 MAX_FONT = 64 * 1024 * 1024
 
 

@@ -5,7 +5,7 @@
  *
  * Supports:
  *   1. WeRead E-Ink / HTML DOM edition (wrwebsimplenjlogic / ink.weread.qq.com)
- *      - Full typography control, local & system fonts with sample preview,
+ *      - Full typography control, system fonts with sample preview,
  *        line-aware pagination, tap zones, chapter progress, next-chapter prefetch,
  *        periodic hardware/flash full refresh, persistent settings.
  *   2. WeRead Desktop Canvas edition (weread.qq.com/web/reader/...)
@@ -24,8 +24,6 @@
   var VERSION = '1.0.0';
   var STORAGE_KEY = 'wb_kindle_cfg_v1';
   var BOOK_POS_KEY = 'wb_kindle_pos_v1';
-  var SERVER_PREFIX = win.__WB_SERVER_PREFIX__ || '/__wb__';
-  var HAS_SERVER = !!win.__WB_HAS_SERVER__;
   var paperwhite = win.__WB_PAPERWHITE__;
   var SAMPLE_TEXT = '\u6625\u98ce\u660e\u6708\uff0c\u5c71\u6c34\u4eba\u5bb6\u3002';
   var SAMPLE_SHORT = '\u6625\u98ce\u660e\u6708';
@@ -53,20 +51,17 @@
   };
 
   var SYSTEM_FONTS = [
-    { id: 'original', name: '\u539f\u7248\u5b57\u4f53', css: '', local: false },
-    { id: 'sys-song', name: '\u5b8b\u4f53 (Songti)', css: '"STSong", "Songti SC", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif', local: false },
-    { id: 'sys-hei', name: '\u9ed1\u4f53 (Heiti)', css: '"STHeiti", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif', local: false },
-    { id: 'sys-kai', name: '\u6977\u4f53 (Kaiti)', css: '"STKai", "STKaiti", "Kaiti SC", "KaiTi", "BiauKai", "LXGW WenKai", serif', local: false },
-    { id: 'sys-yuan', name: '\u5706\u4f53 (Yuanti)', css: '"STYuanti", "Yuanti SC", "YouYuan", "Hiragino Maru Gothic ProN", sans-serif', local: false }
+    { id: 'original', name: '\u539f\u7248\u5b57\u4f53', css: '' },
+    { id: 'sys-song', name: '\u5b8b\u4f53 (Songti)', css: '"STSong", "Songti SC", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif' },
+    { id: 'sys-hei', name: '\u9ed1\u4f53 (Heiti)', css: '"STHeiti", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif' },
+    { id: 'sys-kai', name: '\u6977\u4f53 (Kaiti)', css: '"STKai", "STKaiti", "Kaiti SC", "KaiTi", "BiauKai", "LXGW WenKai", serif' },
+    { id: 'sys-yuan', name: '\u5706\u4f53 (Yuanti)', css: '"STYuanti", "Yuanti SC", "YouYuan", "Hiragino Maru Gothic ProN", sans-serif' }
   ];
 
   var state = {
     cfg: cloneObj(DEFAULT_CFG),
     mode: 'other', // 'native' | 'dom' | 'canvas' | 'login' | 'shelf' | 'other'
     fonts: SYSTEM_FONTS.slice(0),
-    localFontCount: 0,
-    fontPage: 0,
-    fontsPerPage: 5,
     panelOpen: false,
     panelView: 'main', // 'main' | 'margin' | 'fonts'
     contentEl: null,
@@ -204,28 +199,6 @@
     return false;
   }
 
-  function xhrRequest(method, url, body, cb) {
-    try {
-      var xhr = new XMLHttpRequest();
-      xhr.open(method, url, true);
-      if (method === 'POST') {
-        xhr.setRequestHeader('Content-Type', 'application/json; charset=utf-8');
-      }
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState === 4) {
-          if (cb) {
-            cb(xhr.status >= 200 && xhr.status < 300 ? null : new Error('HTTP ' + xhr.status), xhr.responseText);
-          }
-        }
-      };
-      xhr.send(body || null);
-    } catch (e) {
-      if (cb) {
-        cb(e, '');
-      }
-    }
-  }
-
   function safeParseJSON(str) {
     try {
       return JSON.parse(str);
@@ -265,30 +238,12 @@
         state.cfg = sanitizeCfg(safeParseJSON(saved));
       }
     } catch (e) {}
-
-    if (HAS_SERVER) {
-      xhrRequest('GET', SERVER_PREFIX + '/settings', null, function (err, text) {
-        if (!err && text) {
-          var parsed = safeParseJSON(text);
-          if (parsed && typeof parsed === 'object') {
-            state.cfg = sanitizeCfg(parsed);
-            try {
-              win.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.cfg));
-            } catch (e2) {}
-            applyAll(true);
-          }
-        }
-      });
-    }
   }
 
   function saveSettings() {
     try {
       win.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.cfg));
     } catch (e) {}
-    if (HAS_SERVER) {
-      xhrRequest('POST', SERVER_PREFIX + '/settings', JSON.stringify(state.cfg));
-    }
   }
 
   function getPosKey() {
@@ -343,7 +298,7 @@
     }
     var families = [];
     doc.fonts.forEach(function (face) {
-      if (face.family && face.family.indexOf('WBLocalFont_') < 0) {
+      if (face.family) {
         families.push(face.family.replace(/['"]/g, '').toLowerCase());
       }
     });
@@ -662,60 +617,6 @@
       }
     }
     return state.fonts[0];
-  }
-
-  function injectLocalFontFaces() {
-    var css = '';
-    var i;
-    for (i = 0; i < state.fonts.length; i++) {
-      var f = state.fonts[i];
-      if (f.local && f.url && f.family) {
-        var fmt = f.ext === 'otf' ? 'opentype' : 'truetype';
-        css += '@font-face{font-family:"' + f.family + '";src:url("' + f.url + '") format("' + fmt + '");font-weight:normal;font-style:normal;}\n';
-      }
-    }
-    setStyleEl('wb-local-fonts-style', css);
-  }
-
-  function loadLocalFonts() {
-    if (!HAS_SERVER) {
-      return;
-    }
-    xhrRequest('GET', SERVER_PREFIX + '/fonts.json', null, function (err, text) {
-      if (err || !text) {
-        return;
-      }
-      var data = safeParseJSON(text);
-      if (!data || !data.fonts || !data.fonts.length) {
-        return;
-      }
-      var list = [SYSTEM_FONTS[0]]; // original first
-      var i;
-      for (i = 0; i < data.fonts.length; i++) {
-        var item = data.fonts[i];
-        var fam = 'WBLocalFont_' + i;
-        list.push({
-          id: 'local:' + item.file,
-          name: item.name || item.file,
-          family: fam,
-          css: '"' + fam + '", serif',
-          url: item.url || (SERVER_PREFIX + '/fonts/' + encodeURIComponent(item.file)),
-          ext: item.ext || 'ttf',
-          local: true
-        });
-      }
-      // Keep system fallback fonts after local fonts
-      for (i = 1; i < SYSTEM_FONTS.length; i++) {
-        list.push(SYSTEM_FONTS[i]);
-      }
-      state.fonts = list;
-      state.localFontCount = data.fonts.length;
-      injectLocalFontFaces();
-      applyReaderStyles();
-      if (state.panelOpen) {
-        renderPanel();
-      }
-    });
   }
 
   // --- Viewport & Styles ---
@@ -1409,11 +1310,7 @@
       doc.body.appendChild(fl);
     }
 
-    if (HAS_SERVER) {
-      xhrRequest('GET', SERVER_PREFIX + '/eips-refresh?t=' + (new Date().getTime()));
-    }
-
-    // Visual e-ink flash (black -> white -> clear) ensures ghosting clearance even without eips
+    // Visual e-ink flash (black -> white -> clear) ensures ghosting clearance
     fl.style.background = '#000000';
     fl.style.display = 'block';
     setTimeout(function () {
@@ -1500,8 +1397,12 @@
     if (state.prefetchedUrl === nextEl.href) {
       return;
     }
-    state.prefetchedUrl = nextEl.href;
-    xhrRequest('GET', nextEl.href);
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', nextEl.href, true);
+      xhr.send(null);
+      state.prefetchedUrl = nextEl.href;
+    } catch (e) { /* Prefetch is optional on older browsers. */ }
   }
 
   function openNativeCatalog() {
@@ -1532,11 +1433,7 @@
 
   function switchToEinkEdition() {
     closePanel();
-    if (HAS_SERVER) {
-      win.location.href = '/wrwebsimplenjlogic/login';
-    } else {
-      win.location.href = 'https://ink.weread.qq.com/';
-    }
+    win.location.href = 'https://ink.weread.qq.com/';
   }
 
   // --- Footer, Toast & Floating Entry ---
@@ -2010,7 +1907,7 @@
 
       html += '<div class="wb-row"><div class="wb-row-l">\u6309\u9700\u9884\u53d6\u4e0b\u7ae0</div><div class="wb-row-r"><span class="wb-btn' + (c.prefetchNext ? ' wb-btn-dark' : '') + '" id="wb-act-pre">' + (c.prefetchNext ? '\u5f00' : '\u5173') + '</span></div></div>';
 
-      html += '<div class="wb-note">Kindle WeRead Beauty v' + VERSION + (HAS_SERVER ? ' (\u672c\u5730\u4ee3\u7406\u6a21\u5f0f)' : ' (\u4e66\u7b7e\u811a\u672c\u6a21\u5f0f)') + '</div>';
+      html += '<div class="wb-note">Kindle WeRead Beauty v' + VERSION + '</div>';
       html += '</div>';
       root.innerHTML = html;
 
@@ -2028,24 +1925,17 @@
       bindAction(doc.getElementById('wb-rf-inc'), function () { updateSetting('refreshEvery', c.refreshEvery + 1, false); });
       bindAction(doc.getElementById('wb-act-pre'), function () { updateSetting('prefetchNext', !c.prefetchNext, false); });
     } else if (state.panelView === 'fonts') {
-      var totalPages = Math.max(1, Math.ceil(state.fonts.length / state.fontsPerPage));
-      if (state.fontPage >= totalPages) {
-        state.fontPage = totalPages - 1;
-      }
-      var start = state.fontPage * state.fontsPerPage;
-      var end = Math.min(state.fonts.length, start + state.fontsPerPage);
-
       html += '<div class="wb-head">';
       html += '<div class="wb-head-cell wb-head-l"><span class="wb-btn wb-btn-sm" id="wb-act-back">&lt; \u8fd4\u56de</span></div>';
       html += '<div class="wb-head-cell wb-head-c">\u6b63\u6587\u5b57\u4f53</div>';
-      html += '<div class="wb-head-cell wb-head-r">' + (state.fontPage + 1) + ' / ' + totalPages + '</div>';
+      html += '<div class="wb-head-cell wb-head-r"></div>';
       html += '</div>';
 
       html += '<div class="wb-body">';
       html += '<div class="wb-sample-box" style="' + (activeFont.css ? ('font-family:' + activeFont.css + ';') : '') + (c.bold ? 'font-weight:700;' : '') + '">' + SAMPLE_TEXT + '</div>';
 
       var i;
-      for (i = start; i < end; i++) {
+      for (i = 0; i < state.fonts.length; i++) {
         var f = state.fonts[i];
         var isSel = (f.id === c.fontId);
         html += '<div class="wb-font-item' + (isSel ? ' wb-font-item-active' : '') + '" data-wb-font-idx="' + i + '">';
@@ -2054,34 +1944,10 @@
         html += '</div>';
       }
 
-      if (totalPages > 1) {
-        html += '<div class="wb-bar">';
-        html += '<div class="wb-bar-cell"><span class="wb-btn" id="wb-fp-prev">\u4e0a\u4e00\u9875</span></div>';
-        html += '<div class="wb-bar-cell"><span class="wb-btn" id="wb-fp-next">\u4e0b\u4e00\u9875</span></div>';
-        html += '</div>';
-      }
-
-      var fontNote = HAS_SERVER
-        ? ('\u672c\u5730\u5b57\u4f53 ' + state.localFontCount + ' \u6b3e\uff0c\u5c06 TTF/OTF \u653e\u5165 weread-beauty/fonts \u540e\u4ece\u4e66\u5e93\u91cd\u542f\u751f\u6548\u3002')
-        : '\u4e66\u7b7e\u6a21\u5f0f\u4f7f\u7528 Kindle \u7cfb\u7edf\u5b57\u4f53\uff1b\u5982\u9700\u81ea\u5b9a\u4e49 TTF/OTF \u5b57\u4f53\u8bf7\u4f7f\u7528\u8d8a\u72f1 .sh \u7248\u6216\u5c40\u57df\u7f51\u4ee3\u7406\u3002';
-      html += '<div class="wb-note">' + fontNote + '</div>';
       html += '</div>';
       root.innerHTML = html;
 
       bindAction(doc.getElementById('wb-act-back'), function () { openPanel('main'); });
-      bindAction(doc.getElementById('wb-fp-prev'), function () {
-        if (state.fontPage > 0) {
-          state.fontPage--;
-          renderPanel();
-        }
-      });
-      bindAction(doc.getElementById('wb-fp-next'), function () {
-        if (state.fontPage < totalPages - 1) {
-          state.fontPage++;
-          renderPanel();
-        }
-      });
-
       var fontItems = root.querySelectorAll('.wb-font-item');
       for (i = 0; i < fontItems.length; i++) {
         (function (itemEl) {
@@ -2260,7 +2126,6 @@
   function init() {
     initInkFonts();
     loadSettings();
-    loadLocalFonts();
 
     if (doc.addEventListener) {
       if (!paperwhite) {

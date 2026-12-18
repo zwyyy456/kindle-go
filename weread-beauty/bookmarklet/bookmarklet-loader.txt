@@ -1,1 +1,0 @@
-javascript:(function(){var s=document.createElement('script');s.src='http://192.168.1.100:8795/__wb__/core.js?t='+(+new Date());document.body.appendChild(s);})();

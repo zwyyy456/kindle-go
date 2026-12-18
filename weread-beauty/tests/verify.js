@@ -3,8 +3,7 @@
  * Automated verification for Kindle WeRead Beauty:
  *   1. Strict ES5 compatibility audit (KPW1 WebKit 534+ safe)
  *   2. Syntax parsing check on all JS sources & minified bookmarklets
- *   3. Sync check between core/ and jailbreak/
- *   4. Simulated DOM execution test for both E-Ink HTML mode & Canvas mode
+ *   3. Simulated DOM execution test for both E-Ink HTML mode & Canvas mode
  */
 
 const fs = require('fs');
@@ -209,7 +208,7 @@ function createFakeDom(mode) {
       chap.appendChild(p);
     }
     bodyEl.appendChild(chap);
-    nextBtn = makeEl('a', { className: 'nextChapter', text: '下一章', href: 'http://127.0.0.1:8795/wrwebsimplenjlogic/chapter/2' });
+    nextBtn = makeEl('a', { className: 'nextChapter', text: '下一章', href: 'http://127.0.0.1:8797/wrwebsimplenjlogic/chapter/2' });
     bodyEl.appendChild(nextBtn);
   } else {
     const wrap = makeEl('div', { className: 'wr_canvasContainer' });
@@ -244,7 +243,7 @@ function createFakeDom(mode) {
     innerWidth: 600,
     innerHeight: 800,
     location: {
-      href: mode === 'dom' ? 'http://127.0.0.1:8795/wrwebsimplenjlogic/reader/1' : 'https://weread.qq.com/web/reader/abc',
+      href: mode === 'dom' ? 'http://127.0.0.1:8797/wrwebsimplenjlogic/reader/1' : 'https://weread.qq.com/web/reader/abc',
       pathname: mode === 'dom' ? '/wrwebsimplenjlogic/reader/1' : '/web/reader/abc',
       search: ''
     },
@@ -270,15 +269,11 @@ function run() {
   console.log('Running Kindle WeRead Beauty verification...');
 
   const corePath = path.join(ROOT, 'core', 'weread-beauty-core.js');
-  const jbCorePath = path.join(ROOT, 'jailbreak', 'weread-beauty', 'weread-beauty-core.js');
   const fullBmPath = path.join(ROOT, 'bookmarklet', 'bookmarklet-full.txt');
 
   const coreCode = fs.readFileSync(corePath, 'utf8');
-  const jbCoreCode = fs.readFileSync(jbCorePath, 'utf8');
   const fullBm = fs.readFileSync(fullBmPath, 'utf8').trim();
 
-  assert.strictEqual(coreCode, jbCoreCode, 'jailbreak copy of core.js must match core/weread-beauty-core.js');
-  console.log('  [PASS] core.js synced to jailbreak/weread-beauty/');
 
   assertStrictES5('core/weread-beauty-core.js', coreCode);
 

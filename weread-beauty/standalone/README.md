@@ -18,7 +18,7 @@
 
 ## 构建与测试
 
-在 `weread-beauty/standalone` 运行 `sh build.sh`，需要 Node.js、Zig 0.14.1、curl、shasum、bsdtar 和 unzip。构建只下载并校验 [cJSON 1.7.19](https://github.com/DaveGamble/cJSON/tree/v1.7.19)，许可证在包内。若已有 `../jailbreak/weread-beauty/fonts/ink/fzys-v1.table`，校验后嵌入，否则使用官方字体。输出 `../dist/WeRead-fullscreen-F5.6.zip`。
+在 `weread-beauty/standalone` 运行 `sh build.sh`，需要 Node.js、Zig 0.14.1、curl、shasum、bsdtar 和 unzip。构建只下载并校验 [cJSON 1.7.19](https://github.com/DaveGamble/cJSON/tree/v1.7.19)，许可证在包内。若已有 `../fonts/ink/fzys-v1.table`，校验后嵌入，否则使用官方字体。输出 `../dist/WeRead-fullscreen-F5.6.zip`。
 
 运行 `sh tests/startup.sh` 和 `lua tests/turn.lua` 验证启动、导航、计时和翻页指令。使用自定义 cJSON 目录时设置 CACHE。全屏、真实墨水屏刷新和启动耗时须用真机确认。
 

@@ -1,4 +1,4 @@
-"""Offline checks for the preparation command and local proxy's font boundary."""
+"""Offline checks for the ink font preparation command."""
 import importlib.util
 import sys
 import tempfile
@@ -7,31 +7,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-spec = importlib.util.spec_from_file_location("wb_server", ROOT / "jailbreak/weread-beauty/server.py")
-server = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(server)
 
 
 class FontTests(unittest.TestCase):
-    def test_only_prepared_fonts_are_served(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            ink = root / "ink"
-            ink.mkdir()
-            (ink / "文楷.woff").write_bytes(b"wOFFdata")
-            (ink / "unprepared.ttf").write_bytes(b"source")
-            (ink / "link.woff").symlink_to(ink / "文楷.woff")
-            (ink / "wrong.woff.tmp").write_bytes(b"wOFF")
-            faces = server.ink_fonts(root)
-            self.assertEqual([face[0] for face in faces.values()], ["文楷"])
-            url = next(iter(faces))
-            self.assertEqual(server.ink_font_data(root, url), b"wOFFdata")
-            self.assertIsNone(server.ink_font_data(root, "/__wb__/ink-fonts/../unprepared.ttf"))
-            self.assertIsNone(server.ink_font_data(root, url + "0"))
-            self.assertEqual(server.list_local_fonts(root), [])
-            (ink / "fzys-v1.table").write_bytes(b'invalid";alert(1)')
-            self.assertNotIn(b"__WB_INK_SYSTEM__", server.ink_preamble(root))
-
     @unittest.skipUnless(importlib.util.find_spec("fontTools"), "requires optional fontTools")
     def test_woff_uses_target_shapes_and_omits_missing_characters(self):
         from fontTools.fontBuilder import FontBuilder
