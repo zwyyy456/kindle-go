@@ -86,6 +86,17 @@ else
 fi
 cp "$EXT_DIR/loopback.sh" "$EXT_DIR/stop.sh" "$EXT_DIR/weread-proxy" "$RUN_DIR/"
 chmod 700 "$RUN_DIR/weread-proxy"
+unset WB_PROXY_DISPLAY WB_MTK_STEPS
+if [ "$TARGET_PATH" = / ] && [ -x /mnt/us/koreader/luajit ]; then
+    cp "$EXT_DIR/framebuffer.lua" "$EXT_DIR/screen.lua" "$EXT_DIR/turn.lua" "$RUN_DIR/"
+    export WB_PROXY_DISPLAY=1
+    if [ "$(devcap-get-feature -a swipeMode 2>/dev/null || :)" = 1 ]; then
+        export WB_MTK_STEPS=12
+    fi
+    echo "X11 helper enabled, swipeMode steps=${WB_MTK_STEPS:-0}" >&2
+else
+    echo "Using system layout and web page turns" >&2
+fi
 BIND_HOST="$(setup_bind_host)" || abort_start "Cannot configure loopback address"
 echo "Bind address ${BIND_HOST}:${PORT}" >&2
 

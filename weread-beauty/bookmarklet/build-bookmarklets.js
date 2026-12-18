@@ -161,7 +161,7 @@ const installHtml = `<!DOCTYPE html>
 
   <div class="card">
     <h2>KPW1–KPW4 模拟翻页（${Buffer.byteLength(wipeBm)} 字节）</h2>
-    <p class="tip">打开墨水屏版正文后运行书签，选择关、4 步、6 步或 8 步。再次运行可切换。只需翻页时用这个短书签，完整版已包含此功能。浏览器需能保存和执行脚本书签。</p>
+    <p class="tip">打开墨水屏版正文后运行书签，选择关、4 步、6 步、8 步或 12 步。再次运行可切换。只需翻页时用这个短书签，完整版已包含此功能。浏览器需能保存和执行脚本书签。</p>
     <a class="bm-link" href="${escapeHtmlAttr(wipeBm)}">微信读书模拟翻页</a>
     <textarea readonly onclick="this.select()">${escapeHtmlAttr(wipeBm)}</textarea>
   </div>

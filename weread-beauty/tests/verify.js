@@ -276,6 +276,80 @@ function run() {
 
 
   assertStrictES5('core/weread-beauty-core.js', coreCode);
+  const displayCode = fs.readFileSync(path.join(ROOT, 'core', 'kindle-display.js'), 'utf8');
+  assertStrictES5('core/kindle-display.js', displayCode);
+  for (const mode of [0, 1, 2, 3]) {
+    const {win, doc, listeners} = createFakeDom('dom');
+    win.top = win;
+    win.localStorage.setItem('wb_ink_wipe_steps_v1', '8');
+    const ops = [];
+    win.XMLHttpRequest = function () {
+      const headers = {};
+      this.open = (method, url, async) => {
+        assert.deepStrictEqual([method, url, async], ['POST', '/__wb__/display', false]);
+      };
+      this.setRequestHeader = (name, value) => { headers[name] = value; };
+      this.send = () => {
+        if (headers['X-WB-Session'] !== 'test') return;
+        const op = headers['X-WB-Display'];
+        ops.push(op);
+        this.status = 200;
+        this.responseText = String(op === '?' ? mode : 1);
+      };
+    };
+    for (const id of ['wb-device', 'readerContentRenderContainer', 'readerToolBar',
+                      'readerContent', 'wb-swipe-off', 'wb-fullscreen', 'wb-speed-20', 'wb-wipe-6', 'wb-wipe-12']) {
+      const el = doc.createElement('div');
+      el.id = id;
+      doc.body.appendChild(el);
+    }
+    const script = doc.getElementById('wb-device');
+    script.setAttribute('data-session', 'test');
+    vm.runInNewContext(displayCode, win);
+    assert(!script.getAttribute('data-session'));
+    assert.strictEqual(!!win.__WB_LOCAL_DISPLAY__, mode !== 0);
+    if (mode) {
+      const touch = {clientX: 540, clientY: 380, target: doc.getElementById('readerContent')};
+      listeners.touchstart({touches: [touch]});
+      listeners.touchend({touches: [], changedTouches: [touch], target: touch.target});
+      listeners.click(touch);
+    }
+    assert.deepStrictEqual(ops, mode === 3 ? ['?', '>12:10'] : mode === 2 ? ['?', '>'] : ['?']);
+    if (mode) {
+      let hold;
+      const timer = win.setTimeout;
+      win.setTimeout = (fn, ms) => { assert.strictEqual(ms, 1200); hold = fn; };
+      for (const expected of [false, true]) {
+        listeners.touchstart({touches: [{clientX: 10, clientY: 10}]});
+        hold();
+        listeners.touchend({touches: [], changedTouches: []});
+        assert.strictEqual(win.__WB_LOCAL_DISPLAY__.fullscreen(), expected);
+      }
+      win.setTimeout = timer;
+      assert.deepStrictEqual(ops.slice(-2), ['r', '?']);
+    }
+    vm.runInNewContext(coreCode, win);
+    doc.getElementById('wb-native-action').onclick();
+    const html = doc.getElementById('wb-root').innerHTML;
+    assert.strictEqual(html.includes('模拟翻页'), mode < 2);
+    assert.strictEqual(html.includes('屏幕分步刷新'), mode === 3);
+    if (mode === 3) {
+      doc.getElementById('wb-speed-20').onclick();
+      doc.getElementById('wb-wipe-6').onclick();
+      assert.strictEqual(win.localStorage.getItem('wb_fb_turn_v1'), '6:20');
+      assert.strictEqual(win.localStorage.getItem('wb_ink_wipe_steps_v1'), '8');
+    }
+    assert.strictEqual(html.includes('原生翻页'), mode === 2);
+    if (mode) {
+      doc.getElementById('wb-fullscreen').onclick();
+      assert.strictEqual(ops.pop(), 'r');
+      doc.getElementById('wb-native-action').onclick();
+      assert(doc.getElementById('wb-root').innerHTML.includes('wb-wipe-12'));
+      doc.getElementById('wb-wipe-12').onclick();
+      assert.strictEqual(win.localStorage.getItem('wb_ink_wipe_steps_v1'), '12');
+    }
+  }
+  console.log('  [PASS] Local display capability, single touch signal and restore');
 
   assert(fullBm.startsWith('javascript:'), 'bookmarklet-full.txt must start with javascript:');
   const decodedFull = decodeURIComponent(fullBm.slice('javascript:'.length));
@@ -283,6 +357,51 @@ function run() {
   const wipe = fs.readFileSync(path.join(ROOT, 'bookmarklet', 'bookmarklet-wipe.txt'), 'utf8').trim();
   assert(wipe.startsWith('javascript:'));
   assertStrictES5('bookmarklet-wipe.txt (minified)', decodeURIComponent(wipe.slice('javascript:'.length)));
+  {
+    const {win, doc, listeners} = createFakeDom('dom');
+    let ms = 0, advance;
+    win.Date = function () { this.valueOf = () => ms; };
+    win.setTimeout = fn => { advance = fn; return 1; };
+    win.clearTimeout = () => { advance = null; };
+    const page = doc.body.appendChild(doc.createElement('div'));
+    page.id = 'readerContent';
+    page.clientWidth = 480;
+    page.replaceChild = function (next, old) {
+      this.removeChild(old);
+      this.appendChild(next);
+      return old;
+    };
+    function layer(text) {
+      const el = doc.createElement('div');
+      el.id = 'readerContentRenderContainer';
+      el.textContent = text;
+      el.querySelector = s => s === '.wr_abs' ? el : null;
+      el.cloneNode = () => doc.createElement('div');
+      return el;
+    }
+    const prev = page.appendChild(layer('A'));
+    vm.runInNewContext(decodeURIComponent(wipe.slice('javascript:'.length)), win);
+    doc.getElementById('wb-wipe-12').onclick();
+    listeners.click({clientX: 550, target: page});
+    assert.strictEqual(page.replaceChild(layer('B'), prev), prev);
+    const mask = () => doc.getElementById('wb-ink-wipe');
+    assert.strictEqual(mask().style.clip, 'rect(0px,440px,auto,0px)');
+    ms = 150;
+    advance();
+    assert.strictEqual(mask().style.clip, 'rect(0px,200px,auto,0px)');
+    ms = 245;
+    advance();
+    assert(!mask() && !advance);
+    // A 30ms clone misses the first 12-step frame but still animates.
+    const current = doc.getElementById('readerContentRenderContainer');
+    current.cloneNode = () => { ms += 30; return doc.createElement('div'); };
+    listeners.click({clientX: 10, target: page});
+    page.replaceChild(layer('C'), current);
+    assert.strictEqual(mask().style.clip, 'rect(0px,480px,auto,80px)');
+    listeners.touchstart();
+    assert(!mask() && !advance);
+    console.log('  [PASS] Delayed WebKit timers skip expired wipe frames');
+  }
 
 
   // The ink reader builds absolutely positioned glyphs inside a scoped font

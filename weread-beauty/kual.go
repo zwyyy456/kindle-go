@@ -147,6 +147,8 @@ func startupRoute(r *http.Request) string {
 		return "fonts"
 	case "/wrwebsimplenjlogic/shelf":
 		return "shelf"
+	case displayURL, displayURL + ".js":
+		return "display"
 	case loginPath:
 		return "login"
 	}

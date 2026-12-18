@@ -63,6 +63,17 @@ if [ -f "$RUN_DIR/alias" ]; then
     rm -f "$RUN_DIR/alias"
 fi
 
+# The resident helper restores on EOF. Retry after a forced stop or USB switch.
+if [ -f "$RUN_DIR/pillow" ] || [ -f "$RUN_DIR/bars" ] || [ -f "$RUN_DIR/geometry" ]; then
+    if ! DISPLAY=:0 WB_RUN_DIR="$RUN_DIR" LD_LIBRARY_PATH=/mnt/us/koreader/libs \
+        /mnt/us/koreader/luajit "$RUN_DIR/screen.lua" proxy-restore; then
+        lipc-set-prop com.lab126.pillow disableEnablePillow enable || :
+        say_eink "WeRead: display restore pending"
+        echo "Display restore pending" >&2
+        exit 1
+    fi
+fi
+rm -f "$RUN_DIR/framebuffer.lua" "$RUN_DIR/screen.lua" "$RUN_DIR/turn.lua"
 rm -f "$RUN_DIR/weread-proxy" "$RUN_DIR/ready" "$RUN_DIR/failed" "$RUN_DIR/loopback.sh" "$RUN_DIR/stop.sh"
 if [ "${1:-}" != restart ]; then
     rmdir "$RUN_DIR" 2>/dev/null || echo "Keeping nonempty runtime directory" >&2

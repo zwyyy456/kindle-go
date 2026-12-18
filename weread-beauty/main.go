@@ -95,6 +95,15 @@ func run() error {
 	server := &http.Server{Addr: bind, Handler: p, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: p.client.Timeout + 15*time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ErrorLog: log.New(io.Discard, "", 0)}
+	if p.kual && p.origin == kindleOrigin && os.Getenv("WB_PROXY_DISPLAY") == "1" {
+		d, err := startDisplay(filepath.Dir(readyFile), "/mnt/us/koreader/luajit")
+		if err != nil {
+			log.Printf("Display unavailable: %v", err)
+		} else {
+			p.display = d
+			defer d.close()
+		}
+	}
 	ln, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		return err

@@ -28,6 +28,7 @@ int XGetWindowProperty(Display *, XID, XID, long, long, int, XID, XID *, int *,
     unsigned long *, unsigned long *, unsigned char **);
 int XFree(void *);
 int XMapWindow(Display *, XID);
+int XMoveResizeWindow(Display *, XID, int, int, unsigned int, unsigned int);
 int XUnmapWindow(Display *, XID);
 int XSync(Display *, int);
 typedef struct {
@@ -52,7 +53,11 @@ local function log(fmt, ...)
     io.stderr:flush()
 end
 local mode = arg[1]
-local journal = "/tmp/weread-fullscreen/bars"
+local proxy = mode == "proxy" or mode == "proxy-restore"
+local run = proxy and assert(os.getenv("WB_RUN_DIR")) or "/tmp/weread-fullscreen"
+local journal = run .. "/bars"
+local pillow = run .. "/pillow"
+local geometry = run .. "/geometry"
 local function timestamp(label)
     local file = assert(io.open("/proc/uptime","r"))
     log("Time %.2f %s", file:read("*n"), label)
@@ -153,8 +158,9 @@ end
 -- before discarding the journal. Never map an XID reused by another app.
 local function restore(home)
     local status, needsTitle, ok = nil, false, true
-    if mode == "restore" or next(hidden) then
+    if mode == "restore" or next(hidden) or proxy then
         local f = io.open(journal, "r")
+        if proxy and not next(hidden) and not f then return true end
         if not f then log("Cannot read bar journal"); return false end
         for line in f:lines() do
             local id, expected = line:match("^(%d+) (%a+)$")
@@ -204,17 +210,31 @@ end
 
 -- USB export can make the on-disk helper unavailable. Restore while resident.
 local function leaveFullscreen(home)
-    local enabled = request("com.lab126.pillow disableEnablePillow enable")
+    if proxy then
+        local f = io.open(geometry, "r")
+        if f then
+            local id, px, py, w, h = f:read("*n","*n","*n","*n","*n")
+            f:close()
+            if id and h and classify(id) == "browser" then
+                x.XMoveResizeWindow(d,id,px,py,w,h)
+                x.XSync(d,0)
+            end
+            os.remove(geometry)
+        end
+    end
+    local marker = proxy and io.open(pillow,"r")
+    if marker then marker:close() end
+    local enabled = (proxy and not marker) or request("com.lab126.pillow disableEnablePillow enable")
     if not restore(home) or not enabled then return false end
     os.remove(journal)
-    os.remove("/tmp/weread-fullscreen/pillow")
+    os.remove(pillow)
     return true
 end
 
 local function layout()
     attempts = attempts + 1
     local app, bars = scan(attempts == 1 or attempts == 10)
-    if not app then return false end
+    if not app or (proxy and app.id ~= browser) then return false end
     local changed = false
     for _,bar in ipairs(bars) do
         if not hidden[bar.id] then
@@ -235,13 +255,97 @@ local function layout()
     if fit or attempts == 10 then log("Browser %dx%d at %d,%d bars=%d",a.width,a.height,a.x,a.y,#bars) end
     return fit
 end
+local function checkSwipe()
+    local native = os.getenv("WB_MTK_STEPS") == "12"
+    if not native and not proxy then return end
+    local ok, result, legacy, fb = pcall(function()
+        local f = assert(io.open("/etc/xdg/awesome/lab126_ligl.lua","r"))
+        local api = f:read(256*1024)
+        f:close()
+        assert(api:find("createTrigger",1,true) and api:find("clearTrigger",1,true)
+               and api:match("TRIGGER_TYPE_CLIENT_SIGNAL%s*=%s*2%f[%D]"), "missing timed display triggers")
+        local turn = dofile("turn.lua")
+        if not native then
+            local module = dofile("framebuffer.lua")
+            return turn(), module, module.open(width,height)
+        end
+        local map = assert(api:match("s_fid_map%s*=%s*{([^}]+)}"),"missing display mode map")
+        local modes = {}
+        for name in map:gmatch("ligl%.FLASH_MODE%.([%w_]+)") do modes[#modes+1] = name end
+        assert(modes[18] == "WIPE", "missing WIPE trigger protocol")
+        return turn()
+    end)
+    if ok then return result, legacy, fb end
+    log("Display preflight failed: %s",tostring(result):sub(1,160))
+    if not proxy then
+        local f = assert(io.open(run .. "/no-display","w"))
+        f:close()
+    end
+end
+
 local restored = true
-if mode == "session" then
-    local refresh, baseline, started
+if mode == "session" or mode == "proxy" then
+    local refresh, baseline, started, legacy, fb
     local focus, revert = ffi.new("XID[1]"), ffi.new("int[1]")
     local function active()
         x.XGetInputFocus(d, focus, revert)
         return tonumber(focus[0]) == browser and classify(browser) == "browser"
+    end
+    local engaged = false
+    if proxy then
+        refresh, legacy, fb = checkSwipe()
+        log("Proxy display: native WIPE=%s framebuffer=%s", tostring(refresh ~= nil and not fb),fb and fb.kind or "off")
+    end
+    local function releaseScreen()
+        if not engaged then return true end
+        local ok = leaveFullscreen(false)
+        if not ok then
+            ffi.C.usleep(100000)
+            ok = leaveFullscreen(false)
+        end
+        if ok then
+            hidden, browser, engaged, attempts = {}, nil, false, 0
+            timestamp("Proxy restored system bars")
+        end
+        return ok
+    end
+    local function enterScreen()
+        local app
+        -- WebKit can finish loading the shelf before the WM gives it focus.
+        for i=1,9 do
+            app = scan(false)
+            if app then
+                if engaged and browser ~= app.id and not releaseScreen() then return false end
+                browser = app.id
+                if active() then break end
+            end
+            if i == 9 then return false end
+            ffi.C.usleep(40000)
+        end
+        if not engaged then
+            local f = assert(io.open(pillow,"w"))
+            f:close()
+            engaged = true
+            if not request("com.lab126.pillow disableEnablePillow disable") then
+                os.remove(pillow)
+                log("Pillow unavailable, trying X11 layout")
+            end
+        end
+        for i=1,15 do
+            if not active() then return false end
+            if layout() then timestamp("Proxy fullscreen confirmed"); return true end
+            if i == 7 then
+                -- Some window managers leave the browser at its previous bounds.
+                local a = app.a
+                local f = assert(io.open(geometry,"w"))
+                assert(f:write(browser," ",a.x," ",a.y," ",a.width," ",a.height,"\n"))
+                assert(f:close())
+                x.XMoveResizeWindow(d,browser,0,0,width,height)
+                x.XSync(d,0)
+            end
+            ffi.C.usleep(30000)
+        end
+        return false
     end
     local function now()
         local f = assert(io.open("/proc/uptime","r"))
@@ -283,12 +387,19 @@ if mode == "session" then
         if not refresh then refresh = dofile("turn.lua")() end
         if op == "c" then baseline = nil; return refresh.release(browser) end
         if op == "f" then return active() and refresh.full(width,height) end
+        local steps, delay
+        if fb then
+            op, steps, delay = legacy.decode(op)
+            if not op or not fb.valid() then return false end
+        elseif op:byte() >= 128 then return false end
+        local capture = fb and fb.sample or sample
         if op == "b" or op == ">" or op == "<" then
             if not active() then return false end
             started = now()
             if not refresh.begin(browser) then return false end
-            baseline = sample()
-            if not baseline then refresh.release(browser); return false end
+            local ok, previous = pcall(capture)
+            if not ok or not previous then refresh.release(browser); return false end
+            baseline = previous
             if op == "b" then return true end
         end
         if not baseline then return false end
@@ -297,10 +408,25 @@ if mode == "session" then
         -- Acknowledge first so the browser can render the new page.
         return true, function()
             local stats = {samples=0,peak=0}
-            local completed, reason = pcall(refresh.waitForPage,baseline,elapsed,interrupted,active,sample,stats)
+            local completed, reason = pcall(refresh.waitForPage,baseline,elapsed,interrupted,active,capture,stats)
             baseline = nil
             if not completed then reason = "check-error" end
             local changed = reason == "stable"
+            if fb then
+                if changed then
+                    local function owned()
+                        return active() and refresh.holding(browser) and fb.valid()
+                    end
+                    local ran, status = pcall(legacy.sweep,width,op,steps,delay,elapsed,interrupted,owned,fb.submit)
+                    reason = ran and status or "refresh-error"
+                end
+                -- Even on cancellation or driver errors, relinquish the timed
+                -- pause. Never arm a firmware WIPE on this path.
+                local ok, released = pcall(refresh.release,browser)
+                log("Framebuffer %s steps=%d delay=%dms total=%dms reason=%s released=%s",
+                    op,steps,delay,elapsed(),reason,tostring(ok and released == true))
+                return
+            end
             local ok, released, wipe = pcall(refresh.release,browser,changed and direction or nil)
             if not ok then
                 reason, released, wipe = "release-error", false, false
@@ -312,9 +438,30 @@ if mode == "session" then
         end
     end
     local b = ffi.new("unsigned char[1]")
-    while ffi.C.read(3,b,1) == 1 do
+    local function nextRequest()
+        local lost
+        while proxy and engaged and not interrupted(250) do
+            if active() then lost = nil
+            elseif not lost then lost = now()
+            elseif now()-lost > 0.7 then
+                log("Browser focus lost")
+                releaseScreen()
+                lost = nil
+            end
+        end
+        return ffi.C.read(3,b,1) == 1
+    end
+    while nextRequest() do
         local ok, after = false, nil
-        if b[0] == 114 or b[0] == 104 then -- RESTORE / RESTORE_HOME
+        if proxy and b[0] == 63 then
+            local success, result = pcall(enterScreen)
+            ok = success and result
+            if not ok then log("Proxy fullscreen unavailable"); releaseScreen() end
+        elseif proxy and b[0] == 114 then
+            ok = releaseScreen()
+        elseif proxy and (not engaged or not refresh) then
+            ok = false
+        elseif b[0] == 114 or b[0] == 104 then -- RESTORE / RESTORE_HOME
             ok = leaveFullscreen(b[0] == 104)
         elseif b[0] == 63 then -- LAYOUT, see src/display.h
             ok = layout()
@@ -330,38 +477,27 @@ if mode == "session" then
             if not success then log("Refresh unavailable: %s", tostring(result):sub(1,160)) end
             ok = success and result
             after = callback
-            log("Display %s ok=%s",op,tostring(ok))
+            log("Display %s ok=%s",op:byte() >= 128 and "framebuffer" or op,tostring(ok))
         end
-        b[0] = ok and 1 or 0
-        if ffi.C.write(3,b,1) ~= 1 then break end
+        local capability = fb and 3 or (refresh and 2 or 1)
+        b[0] = ok and ((proxy and b[0] == 63) and capability or 1) or 0
+        if ffi.C.write(proxy and 4 or 3,b,1) ~= 1 then break end
         if after then
             local success, err = pcall(after)
             if not success then log("Page check failed: %s", tostring(err):sub(1,160)) end
         end
     end
+    if proxy then
+        if baseline then pcall(refresh.release,browser) end
+        if fb then fb.close() end
+        restored = releaseScreen()
+    end
+elseif mode == "proxy-restore" then
+    restored = leaveFullscreen(false)
 elseif mode == "restore" then
     restored = restore(false)
 elseif mode == "before" then
-    if os.getenv("WB_MTK_STEPS") == "12" then
-        local ok, result = pcall(function()
-            local turn = dofile("turn.lua")
-            local f = assert(io.open("/etc/xdg/awesome/lab126_ligl.lua","r"))
-            local api = f:read(256*1024)
-            f:close()
-            local map = assert(api:match("s_fid_map%s*=%s*{([^}]+)}"),"missing display mode map")
-            local modes = {}
-            for name in map:gmatch("ligl%.FLASH_MODE%.([%w_]+)") do modes[#modes+1] = name end
-            assert(modes[18] == "WIPE" and api:find("createTrigger",1,true)
-                   and api:find("clearTrigger",1,true)
-                   and api:match("TRIGGER_TYPE_CLIENT_SIGNAL%s*=%s*2%f[%D]"), "missing WIPE trigger protocol")
-            return turn()
-        end)
-        if not ok then
-            log("LIPC preflight failed: %s",tostring(result):sub(1,160))
-            local f = assert(io.open("/tmp/weread-fullscreen/no-display","w"))
-            f:close()
-        end
-    end
+    checkSwipe()
     print(string.format("%dx%d", width,height))
 else
     scan(true)

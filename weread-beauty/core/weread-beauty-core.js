@@ -25,6 +25,7 @@
   var STORAGE_KEY = 'wb_kindle_cfg_v1';
   var BOOK_POS_KEY = 'wb_kindle_pos_v1';
   var paperwhite = win.__WB_PAPERWHITE__;
+  var localDisplay = win.__WB_LOCAL_DISPLAY__;
   var SAMPLE_TEXT = '\u6625\u98ce\u660e\u6708\uff0c\u5c71\u6c34\u4eba\u5bb6\u3002';
   var SAMPLE_SHORT = '\u6625\u98ce\u660e\u6708';
 
@@ -459,8 +460,10 @@
 
     function revealInkPage(previous, next, dir, width, height) {
       var parent = next.parentNode;
+      var started = +new Date();
+      var complex = 'img,svg,script,iframe,object,embed,canvas,video,audio,link,input,button,textarea,select';
       if (!width || doc.hidden || !previous.querySelector('.wr_abs') || !next.querySelector('.wr_abs') ||
-          previous.querySelector('img,svg,script,iframe,object,embed,canvas,video,audio,link,input,button,textarea,select') ||
+          previous.querySelector(complex) || next.querySelector(complex) ||
           previous.textContent === next.textContent) { return; }
       // Only copy one positioned page. Preserve its negative margin and glyph
       // attributes, but never insert a second stylesheet or duplicate page IDs.
@@ -477,12 +480,16 @@
       mask.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:' + height + 'px;overflow:hidden;' +
         'background:#fff;pointer-events:none;z-index:10;';
       mask.appendChild(copy);
+      // Keep the total reveal short even at 12 steps. A slow WebKit paint
+      // skips expired frames instead of queuing extra e-ink updates.
       var steps = wipe.steps;
+      var interval = Math.min(55, Math.floor(245 / (steps - 1)));
       var index = 0;
-      var started = +new Date();
       function advance() {
         if (wipeMask !== mask) { return; }
-        if (++index >= steps || next.parentNode !== parent || +new Date() - started >= 500) {
+        var elapsed = +new Date() - started;
+        index = Math.max(index + 1, 1 + Math.floor(elapsed / interval));
+        if (index >= steps || next.parentNode !== parent || elapsed < 0 || !allowed()) {
           stopWipe();
           return;
         }
@@ -490,8 +497,11 @@
         var left = dir > 0 ? 0 : distance;
         var right = dir > 0 ? width - distance : width;
         mask.style.clip = 'rect(0px,' + right + 'px,auto,' + left + 'px)';
-        wipeTimer = setTimeout(advance, 60);
+        wipeTimer = setTimeout(advance, Math.max(20, index * interval - elapsed));
       }
+      // Cloning costs the same at every step count. Let advance() skip
+      // missed frames instead of dropping a 12-step turn after only 22 ms.
+      if (+new Date() - started >= 55) { return; }
       wipeMask = mask;
       parent.appendChild(mask);
       advance();
@@ -516,7 +526,7 @@
     // The preference belongs to the browser, even on a shared proxy.
     try {
       var saved = win.localStorage.getItem(key);
-      if (saved === '4' || saved === '6' || saved === '8') { wipe.steps = Number(saved); }
+      if (saved === '4' || saved === '6' || saved === '8' || saved === '12') { wipe.steps = Number(saved); }
     } catch (e) {}
     if (wipe.steps) { listen(true); }
     wipe.dispose = function () { stopWipe(); if (wipe.steps) { listen(false); } };
@@ -1318,6 +1328,7 @@
   function triggerFullRefresh(force) {
     if (inkWipe) { inkWipe.stop(); }
     if (paperwhite) { paperwhite.refresh(); return; }
+    if (localDisplay && localDisplay.refresh()) { return; }
     var fl = doc.getElementById('wb-flash');
     if (!fl) {
       fl = doc.createElement('div');
@@ -1734,9 +1745,18 @@
       var label = face ? face.name : '\u539f\u7248';
       return button('ink-' + index, label, index === inkIndex, function () { chooseInkFont(index); });
     }
+    var deviceTurns = localDisplay && localDisplay.controlsTurns();
+    var fb = deviceTurns && localDisplay.framebuffer;
+    var wipe = fb || inkWipe;
+    function speedButton(ms, label) {
+      return button('speed-' + ms, label, fb.delay === ms, function () {
+        fb.select(fb.steps, ms);
+        renderPanel();
+      });
+    }
     function wipeButton(steps) {
-      return button('wipe-' + steps, steps ? steps + ' 步' : '关', steps === inkWipe.steps, function () {
-        inkWipe.select(steps);
+      return button('wipe-' + steps, steps ? steps + ' 步' : '关', steps === wipe.steps, function () {
+        wipe.select(steps);
         applyReaderStyles();
         renderPanel();
       });
@@ -1779,10 +1799,26 @@
     }));
     html += stepper('\u8fb9\u8ddd', 'inkMargin', inkDraft.inkMargin + ' pt', 2, 2, 28);
     var fullRefreshBtn = button('act-refresh-now', '\u5168\u5237', false, function () { closePanel(); triggerFullRefresh(true); });
-    if (inkWipe) {
-      html += row('模拟翻页', wipeButton(0) + wipeButton(4) + wipeButton(6) + wipeButton(8));
+    if (fb || (inkWipe && !deviceTurns)) {
+      html += row(fb ? '屏幕分步刷新' : '模拟翻页',
+        wipeButton(0) + wipeButton(4) + wipeButton(6) + wipeButton(8) + wipeButton(12));
+      if (fb && fb.steps) {
+        html += row('翻页速度', speedButton(5, '快速') + speedButton(10, '标准') + speedButton(20, '舒缓'));
+      }
     }
-    if (paperwhite) {
+    if (localDisplay) {
+      if (localDisplay.supported && localDisplay.fullscreen()) {
+        html += row('原生翻页', button('swipe-off', '关', !localDisplay.swipe, function () {
+          if (localDisplay.swipe) { localDisplay.toggleSwipe(); renderPanel(); }
+        }) + button('swipe-on', '开', localDisplay.swipe, function () {
+          if (!localDisplay.swipe) { localDisplay.toggleSwipe(); renderPanel(); }
+        }));
+      }
+      html += row('显示', fullRefreshBtn + button('fullscreen', localDisplay.fullscreen() ? '退出全屏' : '全屏', false, function () {
+        closePanel();
+        localDisplay.toggleScreen();
+      }) + button('shelf', '回书架', false, function () { win.location.href = '/wrwebsimplenjlogic/shelf'; }));
+    } else if (paperwhite) {
       if (paperwhite.supported) {
         var swipeOn = !!paperwhite.enabled();
         html += row('\u7ffb\u9875\u52a8\u753b',
@@ -2165,7 +2201,8 @@
           if (menu) { menu.parentNode.removeChild(menu); }
         }
         inkWipe = createInkWipe(win, doc, function () {
-          return state.mode === 'native' && state.cfg.enabled && !state.panelOpen;
+          return state.mode === 'native' && state.cfg.enabled && !state.panelOpen &&
+            !(localDisplay && localDisplay.controlsTurns());
         });
       }
       doc.addEventListener('click', onDocClick, false);

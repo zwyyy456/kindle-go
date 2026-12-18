@@ -36,6 +36,7 @@ run="$d/run"
 bin="$d/bin"
 mkdir -p "$ext/fonts" "$bin"
 cp package/start.sh package/loopback.sh package/open-fonts.sh package/stop.sh "$ext/"
+cp package/framebuffer.lua ../standalone/fullscreen/screen.lua ../standalone/fullscreen/turn.lua "$ext/"
 chmod +x "$ext/start.sh" "$ext/open-fonts.sh" "$ext/stop.sh"
 
 # Build host weread-proxy binary for real HTTP /fonts readiness verification.

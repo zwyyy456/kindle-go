@@ -73,7 +73,7 @@ async function run() {
     turn(content, innerWidth - 1);
     check(!mask() && content.replaceChild === original, 'default off');
   }
-  for (const [steps, dir, target] of [[4,1,content],[6,-1,content],[8,-1,byId('prev')],[4,1,byId('readerToolBar_nextPage')]]) {
+  for (const [steps, dir, target] of [[4,1,content],[6,-1,content],[8,-1,byId('prev')],[12,1,content],[4,1,byId('readerToolBar_nextPage')]]) {
     select(steps);
     const before = byId('word').textContent;
     turn(target, target === content ? (dir > 0 ? innerWidth - 1 : 1) : innerWidth / 2);
@@ -90,7 +90,7 @@ async function run() {
       const expected = 'rect(0px, ' + (dir > 0 ? 480 - dx : 480) + 'px, auto, ' + (dir > 0 ? 0 : dx) + 'px)';
       check(mask() && getComputedStyle(mask()).clip === expected, 'clip ' + steps + '/' + i);
       check(getComputedStyle(mask()).pointerEvents === 'none', 'tap passthrough');
-      await sleep(60);
+      await sleep(Math.min(55, Math.floor(245 / (steps - 1))));
     }
     check(!mask(), 'final step must uncover the live page');
   }

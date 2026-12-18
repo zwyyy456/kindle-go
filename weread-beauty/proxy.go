@@ -33,6 +33,7 @@ const (
 
 type proxy struct {
 	kual      bool
+	display   *kindleDisplay
 	cdnSlots  chan struct{}
 	origin    string
 	network   netip.Prefix
@@ -159,6 +160,21 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer p.leave(addr.Addr())
 	name := r.URL.Path
+	if p.kual && p.display != nil {
+		switch name {
+		case displayURL:
+			p.display.serve(w, r)
+			return
+		case displayURL + ".js":
+			if r.Method != "GET" {
+				http.Error(w, "Method not allowed", 405)
+				return
+			}
+			w.Header().Set("Content-Type", "application/javascript")
+			w.Write(displayJS)
+			return
+		}
+	}
 	if r.Method != "POST" {
 		if name == "/" {
 			h.Set("Location", "/wrwebsimplenjlogic/shelf")
@@ -429,10 +445,17 @@ func (p *proxy) rewrite(s, mt, name string) string {
 	if p.kual && name == loginPath {
 		s = loginFontPreload.ReplaceAllString(s, "")
 	}
-	if !readerPath.MatchString(name) {
+	reader := readerPath.MatchString(name)
+	tag := ""
+	if p.kual && p.display != nil && (reader || name == loginPath || name == "/wrwebsimplenjlogic/shelf") {
+		tag = `<script id="wb-device" data-session="` + p.display.key + `" src="` + displayURL + `.js"></script>`
+	}
+	if reader {
+		tag += `<script src="` + p.assets.script + `"></script>`
+	}
+	if tag == "" {
 		return s
 	}
-	tag := `<script src="` + p.assets.script + `"></script>`
 	if idx := bodyEnd.FindStringIndex(s); idx != nil {
 		return s[:idx[0]] + tag + s[idx[0]:]
 	}

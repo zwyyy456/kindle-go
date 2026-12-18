@@ -14,6 +14,7 @@ root="$stage/weread-local-proxy"
 mkdir -p "$root/fonts"
 
 cp package/config.xml package/menu.json package/start.sh package/loopback.sh package/open-fonts.sh package/stop.sh README.md "$root/"
+cp package/framebuffer.lua ../standalone/fullscreen/screen.lua ../standalone/fullscreen/turn.lua "$root/"
 chmod +x "$root/start.sh" "$root/open-fonts.sh" "$root/stop.sh"
 sh -n "$root/start.sh"
 sh -n "$root/loopback.sh"

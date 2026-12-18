@@ -32,5 +32,6 @@
   add(4);
   add(6);
   add(8);
+  add(12);
   doc.body.appendChild(bar);
 })(window, document);

@@ -74,6 +74,7 @@ local function connect()
         send("liglFlash", string.format("0:0:%d:%d:7:0",width,height))
         return true
     end
-    return {begin=begin,release=release,full=full,waitForPage=waitForPage}
+    return {begin=begin,release=release,full=full,waitForPage=waitForPage,
+            holding=function(id) return held == id and paused() == 1 end}
 end
 return connect
