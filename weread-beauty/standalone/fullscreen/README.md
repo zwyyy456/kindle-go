@@ -1,6 +1,6 @@
-# 微信读书全屏 F5.6
+# 微信读书全屏 F5.7
 
-F5.6 使用 KUAL 入口 `weread-web-optimize` 和系统浏览器。升级沿用原有 weread-standalone 目录和扩展 ID。KPW5 5.19.2 是测试设备。启动器不读取序列号和固件版本，不计算浏览器库的全文件摘要，也不保存摘要缓存。
+F5.7 使用 KUAL 入口 `weread-web-optimize` 和系统浏览器。升级沿用原有 weread-standalone 目录和扩展 ID。KPW5 5.19.2 是测试设备。启动器不读取序列号和固件版本，不计算浏览器库的全文件摘要，也不保存摘要缓存。
 
 ## 安装和兼容性
 
@@ -8,7 +8,7 @@ F5.6 使用 KUAL 入口 `weread-web-optimize` 和系统浏览器。升级沿用�
 
 需要有权限的 KUAL、ARM 运行环境、能由 LIPC 启动的系统 Chromium、匹配的私有管道接口及 /usr/bin/browser 中的 chroot 启动方式。只提取字面量参数，不执行启动脚本内的其他命令。不支持该启动方式时会记录具体失败阶段。
 
-窗口控制参考 [Kindle Fullscreen Web](https://github.com/szwgh/kindle-fullscreen-web)，使用机内 KOReader 的 LuaJIT 和系统 X11 获取屏幕尺寸。若 X11 预检失败，保留普通浏览器布局。硬件动画需要 swipeMode、可识别的 WIPE 映射、LIPC 触发接口和 libopenlipclua。探测失败时不显示硬件动画选项，保留普通翻页和排版。
+窗口控制参考 [Kindle Fullscreen Web](https://github.com/szwgh/kindle-fullscreen-web)，使用机内 KOReader 的 LuaJIT 和系统 X11 获取屏幕尺寸。若 X11 预检失败，保留系统启动脚本中的窗口位置和尺寸。只有预检通过后才替换为全屏参数。硬件动画需要 swipeMode、可识别的 WIPE 映射、LIPC 触发接口和 libopenlipclua。探测失败时不显示硬件动画选项，保留普通翻页和排版。
 
 ## 验收与日志
 
@@ -34,10 +34,10 @@ Browser check 记录类别、进程号和启动时钟。clear 表示可以启动
 
 ## 首次排版
 
-F5.6 只预装轻量的 page.js。控制器按顺序发送脚本注册和书架导航命令，无需等到脚本注册回执才开始导航。随后立即请求调整 X11 窗口，系统浏览器同时访问站点。只有书内主文档才能请求 beauty.js，排版脚本和字形表在这个页面自己的执行上下文加载。页面同时等到 DOM 就绪和脚本到达后才安装排版。不会拦截网络请求。
+F5.7 只预装轻量的 page.js。控制器按顺序发送脚本注册和书架导航命令，无需等到脚本注册回执才开始导航。随后立即请求调整 X11 窗口，系统浏览器同时访问站点。只有书内主文档才能请求 beauty.js，排版脚本和字形表在这个页面自己的执行上下文加载。页面同时等到 DOM 就绪和脚本到达后才安装排版。不会拦截网络请求。
 
 日志中的 Opening WeRead 应在 Fullscreen layout confirmed 之前。Initial viewport 在站点脚本运行前记录，当时网页可能尚未设置缩放。Page viewport 记录 DOM 就绪及后续尺寸变化。KPW5 竖屏首次书架可先报 1236×1648，设置缩放后为 618×824，二者比例一致。若确认全屏后首个书架仍以明显偏矮的尺寸启动，控制器只重排一次该书架，不重新加载登录页和书页。
 
 ## 退出时恢复状态栏
 
-浏览器关闭前，已运行的窗口助手先启用 Pillow，按记录恢复本次隐藏的系统栏，回读顶部状态栏是否可见。网页菜单退出会请求回到 Kindle 主页，USB 或休眠退出不强制切换前台。若助手无法确认状态，保留恢复记录供启动器重试。验收时确认 Status bar visible 和 Kindle UI restored 在 Requesting Browser.close 之前，退出后或弹出 USB 存储后主页顶部应有状态栏。
+浏览器关闭前，已运行的窗口助手先启用 Pillow，按记录恢复本次隐藏的系统栏，回读顶部状态栏是否可见。网页菜单退出会请求回到 Kindle 主页，USB 或休眠退出不强制切换前台。若助手无法确认状态，保留恢复记录供启动器重试。启动器重试时也会确认顶部状态栏可见，无法确认时保留记录并停止本次启动。可在回到主页后重试，必要时重启 Kindle。验收时确认 Status bar visible 和 Kindle UI restored 在 Requesting Browser.close 之前，退出后或弹出 USB 存储后主页顶部应有状态栏。

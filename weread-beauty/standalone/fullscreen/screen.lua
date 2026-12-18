@@ -143,61 +143,74 @@ local function scan(verbose)
     if verbose then log("Focus %d candidates %d", tonumber(focus[0]), #bars) end
     return app, bars
 end
-local function restore()
-    local f = io.open(journal, "r")
-    if not f then log("No bars to restore"); return end
-    local status
-    for line in f:lines() do
-        local id, expected = line:match("^(%d+) (%a+)$")
-        id = tonumber(id)
-        local a = id and attributes(id)
-        if a and classify(id) == expected and expected ~= "other" and expected ~= "browser" then
-            if expected == "title" then status = id end
-            if a.map_state == 0 then x.XMapWindow(d, id) end
-            x.XSync(d,0)
-            local now = attributes(id)
-            log("Restore %s %d map=%d", expected, id, now and now.map_state or -1)
-        else
-            log("Bar no longer present or replaced")
-        end
-    end
-    f:close()
-    return status
+local hidden, attempts, browser = {}, 0, nil
+local function request(command)
+    local rc = os.execute("unset LD_LIBRARY_PATH; exec lipc-set-prop " .. command)
+    return rc == 0 or rc == true
 end
 
--- Once USB storage is exported a new LuaJIT process may no longer be
--- executable. Restore from this already running client, using only /tmp
--- and the system's LIPC utility. Keep the journal if confirmation fails.
-local function leaveFullscreen(home)
-    local function request(command)
-        local rc = os.execute("unset LD_LIBRARY_PATH; exec lipc-set-prop " .. command)
-        return rc == 0 or rc == true
+-- Both the live helper and the next launcher must confirm restoration
+-- before discarding the journal. Never map an XID reused by another app.
+local function restore(home)
+    local status, needsTitle, ok = nil, false, true
+    if mode == "restore" or next(hidden) then
+        local f = io.open(journal, "r")
+        if not f then log("Cannot read bar journal"); return false end
+        for line in f:lines() do
+            local id, expected = line:match("^(%d+) (%a+)$")
+            id = tonumber(id)
+            if not id or (expected ~= "title" and expected ~= "bottom" and expected ~= "search") then
+                log("Invalid bar journal entry")
+                ok = false
+            else
+                if expected == "title" then needsTitle = true end
+                local a = attributes(id)
+                if a and classify(id) == expected then
+                    if expected == "title" then status = id end
+                    if a.map_state == 0 then x.XMapWindow(d, id) end
+                    x.XSync(d,0)
+                    local now = attributes(id)
+                    log("Restore %s %d map=%d", expected, id, now and now.map_state or -1)
+                    if expected ~= "title" and now and now.map_state ~= 2 then ok = false end
+                else
+                    log("Bar no longer present or replaced")
+                end
+            end
+        end
+        f:close()
     end
-    local enabled = request("com.lab126.pillow disableEnablePillow enable")
-    local status = restore()
-    if home then
-        if not request("com.lab126.appmgrd start app://com.lab126.booklet.home") then return false end
-    end
-    if not enabled then return false end
-    if status then
-        local visible = false
+    if home and not request("com.lab126.appmgrd start app://com.lab126.booklet.home") then return false end
+    if needsTitle then
         for i=1,12 do
-            local a = attributes(status)
+            local a = status and attributes(status)
+            if not a or classify(status) ~= "title" then
+                -- Pillow may have created a replacement while the browser closed.
+                local _, bars = scan(false)
+                for _,bar in ipairs(bars) do
+                    if bar.kind == "title" then status = bar.id; a = attributes(status); break end
+                end
+            end
             if a and a.map_state == 2 and a.y == 0 and classify(status) == "title" then
-                visible = true
-                break
+                timestamp("Status bar visible")
+                return ok
             end
             ffi.C.usleep(15000)
         end
-        if not visible then log("Status bar confirmation pending"); return false end
-        timestamp("Status bar visible")
+        log("Status bar confirmation pending")
+        return false
     end
+    return ok
+end
+
+-- USB export can make the on-disk helper unavailable. Restore while resident.
+local function leaveFullscreen(home)
+    local enabled = request("com.lab126.pillow disableEnablePillow enable")
+    if not restore(home) or not enabled then return false end
     os.remove(journal)
     os.remove("/tmp/weread-fullscreen/pillow")
     return true
 end
 
-local hidden, attempts, browser = {}, 0, nil
 local function layout()
     attempts = attempts + 1
     local app, bars = scan(attempts == 1 or attempts == 10)
@@ -222,6 +235,7 @@ local function layout()
     if fit or attempts == 10 then log("Browser %dx%d at %d,%d bars=%d",a.width,a.height,a.x,a.y,#bars) end
     return fit
 end
+local restored = true
 if mode == "session" then
     local refresh, baseline, started
     local focus, revert = ffi.new("XID[1]"), ffi.new("int[1]")
@@ -326,7 +340,7 @@ if mode == "session" then
         end
     end
 elseif mode == "restore" then
-    restore()
+    restored = restore(false)
 elseif mode == "before" then
     if os.getenv("WB_MTK_STEPS") == "12" then
         local ok, result = pcall(function()
@@ -355,3 +369,4 @@ end
 x.XSync(d,0)
 if errors > 0 then log("X errors %d",errors) end
 x.XCloseDisplay(d)
+if not restored then os.exit(1) end

@@ -19,9 +19,9 @@ cat >"$d/browser" <<'BROWSER'
 export EXAMPLE=ignored
 exec chroot /chroot /usr/bin/chromium/bin/kindle_browser --js-flags="--jitless" \
     --content-shell-hide-toolbar --content-shell-host-window-cord=0,215 \
-    --user-agent="Example device (reader)" --enable-grayscale-mode
+    --content-shell-host-window-size=1236x1433 --user-agent="Example device (reader)" --enable-grayscale-mode
 BROWSER
-awk -f fullscreen/browser.awk "$d/browser" >"$d/args"
+awk -v fullscreen=1 -f fullscreen/browser.awk "$d/browser" >"$d/args"
 diff -u - "$d/args" <<'ARGS'
 --js-flags=--jitless
 --content-shell-hide-toolbar
@@ -116,6 +116,7 @@ sed -e "s@/proc/uptime@$d/uptime@" -e "s|^cd /mnt/us/weread-standalone/fullscree
     -e "s|^run=/tmp/weread-fullscreen|run='$d/lock'|" \
     -e '/^\[ "$(id -u)"/,/^\[ -s \/chroot/d' \
     -e 's@./browser.awk /usr/bin/browser@./browser.awk ./browser@' \
+    -e 's@/mnt/us/koreader/luajit ./screen.lua@./screen-test@' \
     -e 's@^    ./reader @    ./reader-test @' \
     package/weread-standalone/start.sh > "$d/start.sh"
 sed -e "s|/tmp/weread-fullscreen.lock|$d/owner.lock|g" -e "s|/tmp/weread-fullscreen|$d/lock|g" \
@@ -136,12 +137,17 @@ cc -std=gnu11 -Wall -Wextra -Werror "$d/check-lifecycle.c" -o "$d/lifecycle"
 cd "$d"
 export PATH="$d:$PATH"
 mkdir proc
-printf '%s\n' '#!/bin/sh' 'exit 0' >reader-test
+cat >reader-test <<'READER'
+#!/bin/sh
+printf '%s\n' "$@" >invocation
+READER
 printf '%s\n' '#!/bin/sh' 'exit 1' >lipc-wait-event
 chmod +x reader-test lipc-wait-event
 sh ./start.sh
 grep -q 'Controller exit 0' last-run.log
 grep -q 'X11 helper unavailable' last-run.log
+grep -qx -e '--content-shell-host-window-cord=0,215' invocation
+grep -qx -e '--content-shell-host-window-size=1236x1433' invocation
 test ! -d lock
 printf '%s\n' '#!/bin/sh' 'exit 7' >reader-test
 if sh ./start.sh; then exit 1; fi
@@ -192,6 +198,17 @@ diff -u - calls <<'CALLS'
 -s com.lab126.appmgrd stop app://com.lab126.browser
 com.lab126.pillow disableEnablePillow enable
 CALLS
+# A failed recovery must leave the bar record intact for the next launch.
+mkdir lock
+echo '42 title' >lock/bars
+printf '%s\n' '#!/bin/sh' 'test "$1" = restore && test -f visible' >screen-test
+chmod +x screen-test
+if sh ./start.sh; then exit 1; fi
+grep -q 'Previous display recovery failed' last-run.log
+test "$(cat lock/bars)" = '42 title'
+touch visible
+sh ./start.sh
+test ! -d lock
 # Start another KUAL session while the first reader is still alive. The
 # previous reader exits cooperatively before the second one can enter.
 cat > reader-test <<'READER'

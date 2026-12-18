@@ -11,12 +11,12 @@ stamp() {
 }
 run=/tmp/weread-fullscreen
 if [ "${1:-}" != locked ]; then
-    echo 'F5.6 KUAL entry' >entry.log
+    echo 'F5.7 KUAL entry' >entry.log
     exec ./lifecycle 2>>entry.log
 fi
 if [ -f last-run.log ]; then mv -f last-run.log previous-run.log; fi
 exec 2>last-run.log
-echo 'WeRead fullscreen F5.6' >&2
+echo 'WeRead fullscreen F5.7' >&2
 stamp 'KUAL entry'
 fail() {
     echo "$1" >&2
@@ -69,15 +69,15 @@ prepare_browser() {
 }
 restore_ui() {
     ok=yes
-    if [ -s "$run/bars" ]; then
-        screen restore && rm -f "$run/bars" || ok=no
-    fi
     if lipc-set-prop com.lab126.pillow disableEnablePillow enable; then
         echo 'Pillow enabled' >&2
         rm -f "$run/pillow"
     else
         echo 'Pillow enable failed' >&2
         ok=no
+    fi
+    if [ -s "$run/bars" ]; then
+        screen restore && [ "$ok" = yes ] && rm -f "$run/bars" || ok=no
     fi
     [ "$ok" = yes ]
 }
@@ -121,11 +121,6 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-awk -f ./browser.awk /usr/bin/browser >"$run/args" || fail 'Incompatible browser launcher'
-set -- /usr/bin/chromium/bin/kindle_browser
-while IFS= read -r arg; do set -- "$@" "$arg"; done <"$run/args"
-stamp 'Browser capabilities checked'
-
 if [ "$(devcap-get-feature -a swipeMode 2>/dev/null)" = 1 ]; then
     export WB_MTK_STEPS=12
 fi
@@ -133,15 +128,23 @@ size=
 if [ -x ./window ] && [ -x /mnt/us/koreader/luajit ]; then
     size=$(screen before) || size=
 fi
+fullscreen=0
 case "$size" in
     ''|*[!0-9x]*)
         export WB_NO_WINDOW=1
         unset WB_MTK_STEPS
         echo 'X11 helper unavailable, using stock browser layout' >&2 ;;
     *)
-        set -- "$@" --content-shell-host-window-cord=0,0 "--content-shell-host-window-size=$size"
+        fullscreen=1
         if [ -f "$run/no-display" ]; then unset WB_MTK_STEPS; fi ;;
 esac
+awk -v fullscreen="$fullscreen" -f ./browser.awk /usr/bin/browser >"$run/args" || fail 'Incompatible browser launcher'
+set -- /usr/bin/chromium/bin/kindle_browser
+while IFS= read -r arg; do set -- "$@" "$arg"; done <"$run/args"
+if [ "$fullscreen" = 1 ]; then
+    set -- "$@" --content-shell-host-window-cord=0,0 "--content-shell-host-window-size=$size"
+fi
+stamp 'Browser capabilities checked'
 # Do not inherit the session lock in the browser or the long-lived watchers.
 owner=$$
 (

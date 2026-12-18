@@ -22,7 +22,7 @@ function unquote(value) {
         sub(/[[:space:]]+$/, "", arg)
         eq = index(arg, "=")
         if (eq) arg = substr(arg, 1, eq) unquote(substr(arg, eq+1))
-        if (arg ~ /^--content-shell-host-window-(cord|size)=/) continue
+        if (fullscreen && arg ~ /^--content-shell-host-window-(cord|size)=/) continue
         if (arg == "--content-shell-hide-toolbar") toolbar = 1
         print arg
     }

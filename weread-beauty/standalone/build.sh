@@ -26,7 +26,7 @@ cp "$CACHE/LICENSE" "$app/cJSON.txt"
 "$ZIG" ld.lld -shared -s "$stage/pipe.o" -o "$stage/weread-standalone/pipe.so"
 node bundle.js "$app/page.js" --x11-paint
 grep -q 'const checkPaintOnDevice = true;' "$app/page.js"
-out="$PWD/../dist/WeRead-fullscreen-F5.6.zip"
+out="$PWD/../dist/WeRead-fullscreen-F5.7.zip"
 (cd "$stage" && COPYFILE_DISABLE=1 bsdtar --format zip -cf package.zip extensions weread-standalone)
 unzip -tq "$stage/package.zip"
 mv "$stage/package.zip" "$out"
