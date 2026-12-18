@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension>
+    <information>
+        <name>weread-local-proxy</name>
+        <version>1.0</version>
+        <author>weread-beauty</author>
+        <id>weread-local-proxy</id>
+    </information>
+    <menus>
+        <menu type="json" dynamic="true">menu.json</menu>
+    </menus>
+</extension>

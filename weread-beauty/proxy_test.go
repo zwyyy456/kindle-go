@@ -487,3 +487,22 @@ func checkReader(t *testing.T, resp *http.Response, want string) {
 		t.Errorf("wrong shelf (status %d)", resp.StatusCode)
 	}
 }
+
+func TestLoopbackAliasSourceAllowed(t *testing.T) {
+	p := newProxy("http://10.254.254.1:8797", netip.MustParsePrefix("10.254.254.1/32"), bundle{fontPage: []byte("ok")})
+	for _, remote := range []string{"10.254.254.1:41001", "127.0.0.1:41002"} {
+		r := httptest.NewRequest("GET", "/fonts", nil)
+		r.RemoteAddr = remote
+		r.Host = "10.254.254.1:8797"
+		w := serve(p, r)
+		if w.Code != 200 {
+			t.Fatalf("expected 200 from %s, got %d", remote, w.Code)
+		}
+	}
+	r := httptest.NewRequest("GET", "/fonts", nil)
+	r.RemoteAddr = "192.168.1.50:41003"
+	r.Host = "10.254.254.1:8797"
+	if w := serve(p, r); w.Code != 403 {
+		t.Fatalf("expected 403 from foreign LAN IP, got %d", w.Code)
+	}
+}

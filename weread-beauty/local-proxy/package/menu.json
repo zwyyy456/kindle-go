@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "name": "WeRead 本机代理 (通用越狱版)",
+      "priority": 0,
+      "items": [
+        {
+          "name": "启动 / 重启微信读书",
+          "priority": 1,
+          "action": "/bin/sh /mnt/us/extensions/weread-local-proxy/start.sh",
+          "exitmenu": true,
+          "refresh": false
+        },
+        {
+          "name": "打开字体对照页 (/fonts)",
+          "priority": 2,
+          "action": "/bin/sh /mnt/us/extensions/weread-local-proxy/open-fonts.sh",
+          "exitmenu": true,
+          "refresh": false
+        },
+        {
+          "name": "关闭微信读书代理",
+          "priority": 3,
+          "action": "/bin/sh /mnt/us/extensions/weread-local-proxy/stop.sh",
+          "exitmenu": true,
+          "refresh": false
+        }
+      ]
+    }
+  ]
+}

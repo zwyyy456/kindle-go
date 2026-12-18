@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/netip"
@@ -30,6 +32,8 @@ const (
 )
 
 type proxy struct {
+	kual      bool
+	cdnSlots  chan struct{}
 	origin    string
 	network   netip.Prefix
 	assets    bundle
@@ -93,7 +97,13 @@ func (p *proxy) sameOrigin(origin string) bool {
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	p.requests.Add(1)
+	if n := p.requests.Add(1); p.kual && n <= 48 {
+		out := &startupResponse{ResponseWriter: w, id: n, status: http.StatusOK}
+		w = out
+		route := startupRoute(r)
+		log.Printf("Request %d: route=%s", n, route)
+		defer func() { log.Printf("Response %d: status=%d", n, out.status) }()
+	}
 	h := w.Header()
 	h.Set("Cache-Control", "private, no-store")
 	h.Set("Referrer-Policy", "same-origin")
@@ -106,7 +116,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sources := r.Header.Values("Origin")
 	if err != nil || (!addr.Addr().IsPrivate() && !addr.Addr().IsLoopback()) ||
-		!p.network.Contains(addr.Addr()) || !p.sameOrigin(scheme+"://"+r.Host) ||
+		(!addr.Addr().IsLoopback() && !p.network.Contains(addr.Addr())) || !p.sameOrigin(scheme+"://"+r.Host) ||
 		len(sources) > 1 || len(sources) == 1 && !p.sameOrigin(sources[0]) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		http.Error(w, "Forbidden", 403)
 		return
@@ -259,9 +269,39 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, cdn bool, refPat
 			req.Header.Set("Referer", "https://"+mainHost+refPath)
 		}
 	}
+	started := time.Now()
+	// Limit concurrent CDN streams even over multiplexed HTTP/2. Login API
+	// requests never wait for an asset slot. Queue time counts toward the limit.
+	if cdn && p.cdnSlots != nil {
+		ctx, cancel := context.WithTimeout(req.Context(), p.client.Timeout)
+		defer cancel()
+		select {
+		case p.cdnSlots <- struct{}{}:
+			defer func() { <-p.cdnSlots }()
+		case <-ctx.Done():
+			if p.failures.Load() < 8 {
+				log.Printf("CDN queue: route=%s error=%s", startupRoute(r), networkError(ctx.Err()))
+			}
+			p.badGateway(w)
+			return
+		}
+		req = req.WithContext(ctx)
+	}
+	var timing *upstreamTiming
+	if out, ok := w.(*startupResponse); ok {
+		timing = &upstreamTiming{id: out.id, start: time.Now()}
+		req = timing.trace(req)
+		defer timing.report(started)
+	}
 	p.upstream.Add(1)
 	resp, err := p.client.Do(req)
+	if timing != nil {
+		timing.response(resp, err)
+	}
 	if err != nil {
+		if timing == nil && p.kual && p.failures.Load() < 8 {
+			log.Printf("Upstream: route=%s error=%s", startupRoute(r), networkError(err))
+		}
 		p.badGateway(w)
 		return
 	}
@@ -364,6 +404,12 @@ func (p *proxy) badGateway(w http.ResponseWriter) {
 	http.Error(w, "WeRead upstream unavailable", 502)
 }
 
+const loginPath = "/wrwebsimplenjlogic/login"
+
+// The login page preloads the entire reader font before its small images.
+// Leave @font-face intact so later reading still loads the font on demand.
+var loginFontPreload = regexp.MustCompile(`(?i)<link\s+rel=["']preload["']\s+href=["']` + regexp.QuoteMeta(cdnPrefix+inkFontPath) + `["']\s+as=["']font["']\s*/?>`)
+
 var readerPath = regexp.MustCompile(`^/(wrwebsimplenjlogic|web|wrwebsimple)/reader(/|$)`)
 var bodyEnd = regexp.MustCompile(`(?i)</body\s*>`)
 var resources = strings.NewReplacer("https://cdn.weread.qq.com/", cdnPrefix+"/", "//cdn.weread.qq.com/", cdnPrefix+"/")
@@ -380,6 +426,9 @@ func (p *proxy) rewrite(s, mt, name string) string {
 		return s
 	}
 	s = origins.Replace(s)
+	if p.kual && name == loginPath {
+		s = loginFontPreload.ReplaceAllString(s, "")
+	}
 	if !readerPath.MatchString(name) {
 		return s
 	}

@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -86,9 +87,13 @@ func run() error {
 		return err
 	}
 	p := newProxy(scheme+"://"+addr.String(), network, assets)
+	readyFile := os.Getenv("WB_KUAL_READY_FILE")
+	if readyFile != "" && *listen != "" && scheme == "http" {
+		p.configureKindle()
+	}
 	defer p.client.CloseIdleConnections()
 	server := &http.Server{Addr: bind, Handler: p, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
-		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10,
+		WriteTimeout: p.client.Timeout + 15*time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ErrorLog: log.New(io.Discard, "", 0)}
 	ln, err := net.Listen("tcp", server.Addr)
 	if err != nil {
@@ -107,6 +112,39 @@ func run() error {
 	log.Printf("WeRead %s/  listen=%s assets=%d", p.origin, bind, len(assets.files))
 	if scheme == "http" {
 		log.Print("HTTP is unencrypted. Only use on a trusted LAN.")
+	}
+	if p.kual {
+		dir := filepath.Dir(readyFile)
+		dialer := &net.Dialer{Timeout: 2 * time.Second}
+		client := http.Client{
+			Transport:     &http.Transport{DialContext: dialer.DialContext, DisableKeepAlives: true},
+			Timeout:       3 * time.Second,
+			CheckRedirect: p.client.CheckRedirect,
+		}
+		if p.origin == kindleOrigin {
+			const control = "127.0.0.1:8797"
+			if err := probeControl(ctx, control); err != nil {
+				log.Printf("TCP control %s: %v", control, err)
+			} else {
+				log.Printf("TCP control %s: connected", control)
+			}
+			loopbackRule(dir, "before")
+		}
+		applied, err := p.checkLoopback(ctx, dir, &client)
+		if err != nil {
+			server.Close()
+			if writeErr := os.WriteFile(filepath.Join(dir, "failed"), []byte(err.Error()), 0600); writeErr != nil {
+				log.Printf("Cannot report probe failure: %v", writeErr)
+			}
+			return err
+		}
+		if applied {
+			defer loopbackRule(dir, "remove")
+		}
+		if err := os.WriteFile(readyFile, []byte(fmt.Sprintln(os.Getpid())), 0600); err != nil {
+			server.Close()
+			return fmt.Errorf("write KUAL ready file: %w", err)
+		}
 	}
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
