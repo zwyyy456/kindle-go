@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Kindle 微信读书网页版全屏优化 · 宣传海报</title>
+  <style>
+    :root {
+      --bg-paper: #f6f3ec;
+      --bg-card: #fbf9f4;
+      --ink-strong: #151515;
+      --ink-body: #363636;
+      --ink-muted: #66625b;
+      --line-dark: #1c1c1c;
+      --line-soft: #d7d2c8;
+      --font-serif: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
+      --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 1200px;
+      height: 1600px;
+      overflow: hidden;
+      background: var(--bg-paper);
+      color: var(--ink-strong);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .poster {
+      position: relative;
+      width: 1200px;
+      height: 1600px;
+      padding: 58px 64px 48px 64px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(255, 255, 255, 0.72), transparent 46%),
+        radial-gradient(circle at 85% 84%, rgba(226, 220, 208, 0.42), transparent 50%),
+        var(--bg-paper);
+    }
+
+    /* Subtle editorial inner frame */
+    .poster::before {
+      content: "";
+      position: absolute;
+      inset: 22px;
+      border: 1px solid rgba(28, 28, 28, 0.12);
+      border-radius: 16px;
+      pointer-events: none;
+    }
+
+    /* --- Header --- */
+    .header {
+      text-align: center;
+      position: relative;
+      z-index: 2;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 22px;
+      border: 1.5px solid var(--line-dark);
+      border-radius: 999px;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: var(--ink-strong);
+      background: rgba(255, 255, 255, 0.65);
+    }
+
+    .eyebrow .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ink-strong);
+    }
+
+    .title {
+      margin-top: 24px;
+      font-family: var(--font-serif);
+      font-size: 62px;
+      font-weight: 900;
+      line-height: 1.2;
+      letter-spacing: 0.02em;
+      color: var(--ink-strong);
+    }
+
+    .title .highlight-underline {
+      display: inline-block;
+      position: relative;
+      z-index: 1;
+    }
+
+    .title .highlight-underline::after {
+      content: "";
+      position: absolute;
+      left: 2px;
+      right: 2px;
+      bottom: 4px;
+      height: 12px;
+      background: rgba(28, 28, 28, 0.12);
+      z-index: -1;
+      border-radius: 3px;
+    }
+
+    .subtitle {
+      margin-top: 16px;
+      font-size: 25px;
+      font-weight: 500;
+      color: var(--ink-body);
+      letter-spacing: 0.04em;
+    }
+
+    /* --- Dual Real-Device Showcase --- */
+    .showcase {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 44px;
+      margin: 26px 0 18px 0;
+      z-index: 2;
+    }
+
+    .device-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+    }
+
+    .device-col.primary {
+      margin-top: 0;
+    }
+
+    .device-col.secondary {
+      margin-top: 24px;
+    }
+
+    /* Clean tight crop inside the real matte-black KPW5 bezel */
+    .kindle-photo {
+      position: relative;
+      width: 448px;
+      height: 604px;
+      border-radius: 28px;
+      overflow: hidden;
+      background: #181818;
+      box-shadow:
+        0 26px 52px rgba(20, 18, 15, 0.22),
+        0 6px 14px rgba(20, 18, 15, 0.12),
+        inset 0 0 0 1.5px rgba(255, 255, 255, 0.12);
+    }
+
+    .kindle-photo img {
+      position: absolute;
+      display: block;
+      max-width: none;
+    }
+
+    /* Photo 1 (kpw5-reading.jpg, 768x1024): clean centered crop inside KPW5 bezel */
+    .kindle-photo.reading img {
+      width: 586px;
+      height: 781px;
+      left: -68px;
+      top: -72px;
+    }
+
+    /* Photo 2 (kpw5-settings.jpg, 768x1024): symmetric bezel crop with clean bottom chin */
+    .kindle-photo.settings img {
+      width: 536px;
+      height: 715px;
+      left: -49px;
+      top: -92px;
+    }
+
+    .device-caption {
+      margin-top: 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 19px;
+      font-weight: 600;
+      color: var(--ink-body);
+      letter-spacing: 0.03em;
+    }
+
+    .device-caption .num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--ink-strong);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    /* Floating editorial callout pills */
+    .callout {
+      position: absolute;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+      z-index: 5;
+    }
+
+    .callout-dark {
+      background: #171717;
+      color: #ffffff;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+    }
+
+    .callout-light {
+      background: rgba(251, 249, 244, 0.96);
+      color: var(--ink-strong);
+      border: 1.5px solid var(--line-dark);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+    }
+
+    .callout-swipe {
+      right: -20px;
+      top: 34px;
+    }
+
+    .callout-corner {
+      left: 8px;
+      top: -22px;
+      font-size: 16px;
+      padding: 7px 15px;
+    }
+
+    /* --- 2x2 Feature Cards --- */
+    .features {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px 24px;
+      position: relative;
+      z-index: 2;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1.5px solid var(--line-soft);
+      border-radius: 16px;
+      padding: 22px 26px;
+      display: flex;
+      align-items: flex-start;
+      gap: 18px;
+    }
+
+    .card.featured {
+      border-color: var(--line-dark);
+      background: #ffffff;
+      box-shadow: 0 8px 22px rgba(20, 18, 15, 0.06);
+    }
+
+    .card-icon {
+      flex: 0 0 48px;
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      border: 1.5px solid var(--line-dark);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-paper);
+      margin-top: 2px;
+    }
+
+    .card.featured .card-icon {
+      background: var(--ink-strong);
+      color: #ffffff;
+    }
+
+    .card-icon svg {
+      width: 26px;
+      height: 26px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 7px;
+    }
+
+    .card-title {
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--ink-strong);
+      letter-spacing: 0.02em;
+    }
+
+    .badge {
+      font-size: 13px;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--ink-strong);
+      color: #ffffff;
+      letter-spacing: 0.04em;
+    }
+
+    .card-desc {
+      font-size: 18px;
+      line-height: 1.55;
+      color: var(--ink-body);
+    }
+
+    /* --- Footer --- */
+    .footer {
+      border-top: 1px solid var(--line-soft);
+      padding-top: 18px;
+      text-align: center;
+      position: relative;
+      z-index: 2;
+    }
+
+    .footer-main {
+      font-size: 19px;
+      font-weight: 600;
+      color: var(--ink-strong);
+      letter-spacing: 0.02em;
+    }
+
+    .footer-sub {
+      margin-top: 6px;
+      font-size: 17px;
+      color: var(--ink-muted);
+      letter-spacing: 0.02em;
+    }
+  </style>
+</head>
+<body>
+  <div class="poster">
+    <!-- 顶部标题区 -->
+    <header class="header">
+      <div class="eyebrow">
+        <span>KPW5 独立全屏版</span>
+        <span class="dot"></span>
+        <span>F5.7</span>
+        <span class="dot"></span>
+        <span>真机实拍</span>
+      </div>
+      <h1 class="title">
+        让微信读书网页版<br>
+        拥有 <span class="highlight-underline">Kindle 原生阅读体验</span>
+      </h1>
+      <p class="subtitle">原生翻页动画 · 字体排版全自定义 · 真全屏沉浸 · 轻量安全无侵入</p>
+    </header>
+
+    <!-- 中间双真机实拍展示 -->
+    <section class="showcase">
+      <div class="device-col primary">
+        <div class="callout callout-light callout-corner">长按左上角 1.2s 呼出菜单</div>
+        <div class="callout callout-dark callout-swipe">← 支持原生翻页动画</div>
+        <div class="kindle-photo reading">
+          <img src="assets/kpw5-reading.jpg" alt="KPW5 全屏阅读实拍">
+        </div>
+        <div class="device-caption">
+          <span class="num">1</span>
+          <span>KPW5 真机实拍 · 全屏沉浸正文</span>
+        </div>
+      </div>
+
+      <div class="device-col secondary">
+        <div class="kindle-photo settings">
+          <img src="assets/kpw5-settings.jpg" alt="KPW5 自定义排版面板实拍">
+        </div>
+        <div class="device-caption">
+          <span class="num">2</span>
+          <span>KPW5 真机实拍 · 自定义阅读排版</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 四大核心卖点卡片 -->
+    <section class="features">
+      <div class="card featured">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24">
+            <rect x="4" y="4" width="16" height="16" rx="2.5"/>
+            <path d="M14 4v16"/>
+            <path d="M11 12H7.5M9.5 9.8L7.2 12l2.3 2.2"/>
+          </svg>
+        </div>
+        <div>
+          <div class="card-head">
+            <h2 class="card-title">原生翻页动画</h2>
+            <span class="badge">核心亮点</span>
+          </div>
+          <p class="card-desc">调用 Kindle 底层翻页动画，告别生硬刷新，体验逼近原生电子书，并支持一键系统全刷清残影。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 19L9.5 5L15 19"/>
+            <path d="M6.2 14h6.6"/>
+            <path d="M16 12h5M16 16h5M16 8h5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="card-head">
+            <h2 class="card-title">自定义阅读界面</h2>
+          </div>
+          <p class="card-desc">自由切换设备宋 / 楷 / 黑体，精细调节 0–5 档字重、行距、段间距、段首两格缩进与四边页边距。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="card-head">
+            <h2 class="card-title">真 · 沉浸全屏</h2>
+          </div>
+          <p class="card-desc">隐藏顶部状态栏、地址栏与关闭按钮，正文排满整屏；长按左上角回书架或退出，界面自动恢复。</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3l7 3v5c0 4.6-3 8.1-7 10-4-1.9-7-5.4-7-10V6l7-3z"/>
+            <path d="M9.2 12.2l2 2 3.8-4"/>
+          </svg>
+        </div>
+        <div>
+          <div class="card-head">
+            <h2 class="card-title">轻量安全 · 无侵入</h2>
+          </div>
+          <p class="card-desc">不改动原版系统浏览器，支持一键关闭美化随时复原，退出自动恢复，使用省心。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 底部说明 -->
+    <footer class="footer">
+      <div class="footer-main">实测机型：KPW5（固件 5.19.2） · 需 KUAL 与 KOReader 运行库</div>
+    </footer>
+  </div>
+</body>
+</html>

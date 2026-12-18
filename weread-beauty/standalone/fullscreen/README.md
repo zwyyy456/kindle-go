@@ -1,10 +1,10 @@
 # 微信读书全屏 F5.7
 
-F5.7 使用 KUAL 入口 `weread-web-optimize` 和系统浏览器。升级沿用原有 weread-standalone 目录和扩展 ID。KPW5 5.19.2 是测试设备。启动器不读取序列号和固件版本，不计算浏览器库的全文件摘要，也不保存摘要缓存。
+F5.7 使用 KUAL 入口 `weread-web-optimize` 和系统浏览器，全部插件文件收敛在 `extensions/weread-standalone` 单目录内，沿用原有扩展 ID。KPW5 5.19.2 是测试设备。启动器不读取序列号和固件版本，不计算浏览器库的全文件摘要，也不保存摘要缓存。
 
 ## 安装和兼容性
 
-退出旧版本后将完整安装包中的 extensions 和 weread-standalone 合并到 Kindle 根目录。保留 KUAL，若曾安装旧的 documents/微信读书独立版.sh 请移除该书库入口。弹出磁盘，连接 Wi-Fi，关闭普通浏览器，从 KUAL 启动。登录状态和设置与系统浏览器共用。卸载时只删除 extensions/weread-standalone 和 weread-standalone，站点数据仍会保留。
+退出旧版本后，将安装包解压得到的 `weread-standalone` 放入 Kindle 的 `extensions/` 目录（即 `extensions/weread-standalone`）。保留 KUAL；若从旧版双目录结构升级，请删除 Kindle 根目录旧的 `weread-standalone` 及 `documents/微信读书独立版.sh`。弹出磁盘，连接 Wi-Fi，关闭普通浏览器，从 KUAL 启动。登录状态和设置与系统浏览器共用。卸载时只删除 `extensions/weread-standalone`，站点数据仍会保留。
 
 需要有权限的 KUAL、ARM 运行环境、能由 LIPC 启动的系统 Chromium、匹配的私有管道接口及 /usr/bin/browser 中的 chroot 启动方式。只提取字面量参数，不执行启动脚本内的其他命令。不支持该启动方式时会记录具体失败阶段。
 
@@ -14,7 +14,7 @@ F5.7 使用 KUAL 入口 `weread-web-optimize` 和系统浏览器。升级沿用�
 
 从 KUAL 打开「weread-web-optimize」。确认书架和正文顶部没有空白或关闭按钮，点正文中间检查「排版」和左右翻页。长按左上角约 1.2 秒，从底部选择「退出到 Kindle」。启动后 60 秒仍未就绪会请求关闭，正常阅读不限时。若网页无法退出，可短按电源键触发休眠退出。连接电脑进入 USB 存储时也会请求退出。
 
-在 weread-standalone/fullscreen/last-run.log 和 previous-run.log 查看最近两次运行。Time 使用系统开机秒数，KUAL entry 从脚本进入时计，Opening WeRead 是提交导航前的时间。Web 使用当前文档的导航起点，以毫秒计。dnsDuration 和 connectDuration 是阶段长度，连接复用时可能为零。其余为请求、响应、DOM、load 和浏览器支持的绘制时间点。coverVisible 是首次检测到可见竖版图片的近似值，textVisible 是检测到正文容器已布局的时间，二者都不能证明墨水屏物理刷新已经结束。日志不包含书名、正文、账号或网址。
+在 extensions/weread-standalone/fullscreen/last-run.log 和 previous-run.log 查看最近两次运行。Time 使用系统开机秒数，KUAL entry 从脚本进入时计，Opening WeRead 是提交导航前的时间。Web 使用当前文档的导航起点，以毫秒计。dnsDuration 和 connectDuration 是阶段长度，连接复用时可能为零。其余为请求、响应、DOM、load 和浏览器支持的绘制时间点。coverVisible 是首次检测到可见竖版图片的近似值，textVisible 是检测到正文容器已布局的时间，二者都不能证明墨水屏物理刷新已经结束。日志不包含书名、正文、账号或网址。
 
 首次导航期间，控制器忽略尚未收到书架导航答复时积压的非目标文档事件，和属于其他加载任务的启动事件。只在微信读书墨水屏站点主页面接受脚本消息。首次导航被中断后最多重试一次，进入站点后跳出范围会关闭会话。
 

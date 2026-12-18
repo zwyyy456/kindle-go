@@ -20,3 +20,8 @@ kindle-go-library/
 
 # Local Docker image exports
 /weread-beauty/dist/
+
+# Local raster artwork
+*.jpg
+*.jpeg
+*.png
