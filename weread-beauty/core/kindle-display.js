@@ -6,24 +6,25 @@
   var key = script && script.getAttribute('data-session');
   if (!key) { return; }
   script.removeAttribute('data-session');
-  function send(op) {
+  function send(op, background) {
     try {
       var req = new win.XMLHttpRequest();
       // Wait only for the local acknowledgement, never for the page to change.
-      req.open('POST', '/__wb__/display', false);
+      req.open('POST', '/__wb__/display', !!background);
       req.setRequestHeader('X-WB-Session', key);
       req.setRequestHeader('X-WB-Display', op);
       req.send(null);
+      if (background) { return 0; }
       if (req.status === 200) { return Number(req.responseText) || 0; }
     } catch (ignore) {}
     return 0;
   }
-  function hardwareEnabled() {
-    try { return win.localStorage.getItem('wb_paperwhite_swipe_v1') !== 'off'; }
-    catch (ignore) { return true; }
-  }
+  var shelf = win.location.pathname === '/wrwebsimplenjlogic/shelf';
+  var initialRatio = win.innerHeight / win.innerWidth;
   var mode = send('?');
   if (!mode) { return; }
+  var ownWindow = mode === 4;
+  if (ownWindow) { mode = 1; }
   var active = true;
   var fb = null;
   if (mode === 3) {
@@ -43,34 +44,79 @@
       if (saved) { fb.steps = Number(saved[1]); fb.delay = Number(saved[2]); }
     } catch (ignore) {}
   }
-  var device = win.__WB_LOCAL_DISPLAY__ = {
-    supported: mode === 2,
-    framebuffer: fb,
-    controlsTurns: function () { return active && mode >= 2; },
-    swipe: hardwareEnabled(),
-    fullscreen: function () { return active; },
-    toggleScreen: function () {
-      if (active) { active = !send('r'); }
-      else { active = !!send('?'); }
-    },
-    toggleSwipe: function () {
-      device.swipe = !device.swipe;
-      try { win.localStorage.setItem('wb_paperwhite_swipe_v1', device.swipe ? 'on' : 'off'); }
-      catch (ignore) {}
-    },
-    refresh: function () { return device.controlsTurns() && !!send('f'); }
+  var device = win.__WB_LOCAL_DISPLAY__ = kindleSwipe(win, mode === 2, true, cancel);
+  var model = ownWindow && script.getAttribute('data-model');
+  device.webKitModel = model;
+  if (ownWindow) {
+    device.families = script.getAttribute('data-families') || '';
+    script.removeAttribute('data-families');
+  }
+  // Legacy WebKit hosts request a one-shot geometry check. Never
+  // include the page URL, DOM text, font names, or account data.
+  if (!shelf && mode === 1) {
+    win.addEventListener('load', function () {
+      if (!doc.getElementById('wb-direct-turn')) { return; }
+      win.setTimeout(function () {
+        var page = doc.getElementById('readerPage');
+        var bar = doc.getElementById('readerToolBar');
+        var action = doc.getElementById('wb-native-action');
+        if (!page || !bar || !action || doc.hidden) { return; }
+        var r = bar.getBoundingClientRect();
+        var a = action.getBoundingClientRect();
+        var sizes = [win.innerWidth, win.innerHeight, win.outerHeight, doc.documentElement.clientHeight,
+          page.getBoundingClientRect().bottom, r.top, r.bottom, a.bottom, parseFloat(bar.style.paddingBottom) || 0];
+        for (var i = 0; i < sizes.length; i++) { sizes[i] = Math.round(sizes[i]); }
+        send('layout=' + sizes.join(','));
+      }, 2400);
+    }, false);
+  }
+  device.framebuffer = fb;
+  device.controlsTurns = function () { return active && mode >= 2; };
+  device.fullscreen = function () { return active; };
+  if (!ownWindow) { device.toggleScreen = function () {
+    cancel();
+    active = active ? !send('r') : !!send('?');
+  }; }
+  device.refresh = function () { return device.controlsTurns() && !!send('f'); };
+  device.shelf = function () { win.location.href = '/wrwebsimplenjlogic/shelf'; };
+  device.exit = function () {
+    cancel();
+    if (!send('h')) { win.alert(ownWindow ? '请连接 USB 关闭阅读窗口。' : '无法退出，请恢复系统栏后从 KUAL 关闭代理。'); }
   };
+  var reader = /^(\/wrwebsimplenjlogic|\/web|\/wrwebsimple)\/reader(\/|$)/.test(win.location.pathname);
+  kindleNavigation(win, device, reader, cancel, ownWindow);
+  if (reader) {
+    kindlePageKeys(win, model, device.fullscreen, function (button) { button.click(); });
+  }
+  if (ownWindow && reader && typeof kindleTypeMetrics === 'function') {
+    try { kindleTypeMetrics(win, doc, send); } catch (ignore) {}
+    if (model === 'KPW1' && typeof kindleReaderPerf === 'function') {
+      try { device.perf = kindleReaderPerf(win, doc, send); } catch (ignore) {}
+    }
+  }
+
+  // Only correct the first short shelf after X11 has actually resized it.
+  // A reload starts with the full viewport. Never reload login or a book.
+  if (shelf && win.screen && initialRatio < 0.97 * win.screen.height / win.screen.width) {
+    win.setTimeout(function () {
+      if (!active || doc.hidden || win.location.pathname !== '/wrwebsimplenjlogic/shelf' ||
+          win.innerHeight / win.innerWidth < 0.97 * win.screen.height / win.screen.width) { return; }
+      try {
+        if (win.sessionStorage.getItem('wb_shelf_corrected')) { return; }
+        win.sessionStorage.setItem('wb_shelf_corrected', '1');
+      } catch (ignore) { return; }
+      win.location.reload();
+    }, 100);
+  }
 
   function turn(op) {
     if (op) { send(fb ? op + fb.steps + ':' + fb.delay : op); }
   }
-  var start = null, hold = null, lastTouch = 0, held = false;
-  function cancel() {
-    if (hold !== null) { win.clearTimeout(hold); hold = null; }
-    start = null;
-  }
+  var start = null, lastTouch = 0;
+  function cancel() { start = null; }
+  function afterClick() { return !fb && device.timing() === 'paint'; }
   function direction(el, x, dx) {
-    if (!device.controlsTurns() || !(fb ? fb.steps : device.swipe) || doc.hidden ||
+    if (!device.controlsTurns() || !(fb ? fb.steps : device.enabled()) || doc.hidden ||
         !doc.getElementById('readerContentRenderContainer') || doc.getElementById('wb-root') &&
         doc.getElementById('wb-root').offsetHeight) { return ''; }
     var page = false;
@@ -89,18 +135,9 @@
   doc.addEventListener('touchstart', function (e) {
     cancel();
     if (e.isTrusted === false || e.touches.length !== 1) { return; }
-    held = false;
+    if (afterClick() || doc.getElementById('wb-navigation')) { return; }
     var t = e.touches[0];
     start = {x: t.clientX, y: t.clientY, at: +new Date()};
-    if (start.x < 55 && start.y < 55) {
-      hold = win.setTimeout(function () { cancel(); held = true; device.toggleScreen(); }, 1200);
-    }
-  }, true);
-  doc.addEventListener('touchmove', function (e) {
-    var t = e.touches[0];
-    if (start && t && (Math.abs(t.clientX - start.x) > 15 || Math.abs(t.clientY - start.y) > 15)) {
-      win.clearTimeout(hold); hold = null;
-    }
   }, true);
   doc.addEventListener('touchcancel', cancel, true);
   doc.addEventListener('touchend', function (e) {
@@ -108,7 +145,7 @@
     cancel();
     if (e.isTrusted === false) { return; }
     lastTouch = +new Date();
-    if (held) { if (e.cancelable) { e.preventDefault(); } return; }
+    if (afterClick()) { return; }
     if (!first || e.touches.length || !e.changedTouches.length || lastTouch - first.at > 650) { return; }
     var dx = e.changedTouches[0].clientX - first.x;
     var dy = e.changedTouches[0].clientY - first.y;
@@ -117,10 +154,9 @@
   }, true);
   doc.addEventListener('click', function (e) {
     if (e.isTrusted === false || e.button > 0) { return; }
-    if (+new Date() - lastTouch < 700) {
-      if (held) { e.preventDefault(); e.stopImmediatePropagation(); }
-      return;
-    }
+    if (doc.getElementById('wb-navigation') || (!afterClick() && +new Date() - lastTouch < 700)) { return; }
+    // Unlike the asynchronous Chromium bridge, synchronous local IPC arms
+    // the display before this original click reaches WeRead. No replay.
     turn(direction(e.target, e.clientX, 0));
   }, true);
   function resume() {

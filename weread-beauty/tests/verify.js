@@ -115,6 +115,10 @@ function createFakeDom(mode) {
       offsetWidth: opts.offsetWidth || 600,
       offsetTop: opts.offsetTop || 0,
       attrs: opts.attrs || {},
+      contains(node) {
+        for (; node; node = node.parentNode) if (node === this) return true;
+        return false;
+      },
       clicked: 0,
       click() { this.clicked++; },
       getAttribute(k) { return this.attrs[k] || null; },
@@ -276,11 +280,314 @@ function run() {
 
 
   assertStrictES5('core/weread-beauty-core.js', coreCode);
-  const displayCode = fs.readFileSync(path.join(ROOT, 'core', 'kindle-display.js'), 'utf8');
+  {
+    const {win, doc} = createFakeDom('dom');
+    for (const id of ['wb-direct-turn', 'readerContentRenderContainer', 'readerToolBar', 'wb-font-picker', 'wb-font-back']) {
+      doc.body.appendChild(doc.createElement('div')).setAttribute('id', id);
+    }
+    win.localStorage.setItem('wb_ink_wipe_steps_v1', '12');
+    let poll;
+    win.setInterval = fn => { poll = fn; return 1; };
+    win.__WB_INK_SYSTEM__ = '丁一' + '字'.repeat(0x5200 - 2);
+    win.localStorage.setItem('wb_ink_font_v1', '@STSong');
+    const glyph = doc.createElement('span');
+    glyph.className = 'wr_abs';
+    glyph.textContent = '一';
+    doc.getElementById('readerContentRenderContainer').appendChild(glyph);
+    win.__WB_INK_FONTS__ = [{name:'文楷',url:'/__wb__/ink-fonts/wen.woff?v=1'}];
+    const add = doc.addEventListener;
+    doc.addEventListener = function (type, fn, capture) {
+      assert(!(type === 'click' && capture));
+      add.call(this, type, fn, capture);
+    };
+    vm.runInNewContext(coreCode, win);
+    win.__WB_KINDLE_BEAUTY__.openPanel();
+    const panel = doc.getElementById('wb-root').innerHTML;
+    assert.strictEqual(doc.getElementById('wb-root').className, 'wb-kpw1');
+    assert(panel.includes('宋体') && !panel.includes('文楷'));
+    doc.getElementById('wb-font-picker').onclick();
+    const picker = doc.getElementById('wb-root').innerHTML;
+    assert(picker.includes('宋体') && picker.includes('黑体') && !picker.includes('楷体'));
+    assert(picker.includes('文楷') && picker.includes('点按预览'));
+    doc.getElementById('wb-font-back').onclick();
+    assert.strictEqual(glyph.getAttribute('data-wb-glyph'), '丁');
+    assert(!panel.includes('wb-wide') && panel.includes('wb-inkMargin-inc'));
+    assert(!panel.includes('模拟翻页') && !panel.includes('wb-wipe-12'));
+    assert.strictEqual(win.localStorage.getItem('wb_ink_wipe_steps_v1'), '12');
+    const bar = doc.getElementById('readerToolBar');
+    const css = () => doc.getElementById('wb-reader-style').textContent;
+    bar.style.setProperty = (name,value,priority) => {
+      assert.strictEqual(name,'padding-bottom');
+      assert.strictEqual(priority,'important');
+      bar.style.paddingBottom = value;
+    };
+    bar.style.paddingBottom = '187.5px';
+    poll();
+    assert.strictEqual(bar.style.paddingBottom,'0px');
+    assert(css().includes('#readerPageScroll > #readerToolBar{position:absolute !important;bottom:0 !important;'));
+    bar.style.paddingBottom = '42px';
+    poll();
+    assert.strictEqual(bar.style.paddingBottom,'0px');
+  }
+  {
+    const metricsCode = fs.readFileSync(path.join(ROOT, 'core', 'kindle-metrics.js'), 'utf8');
+    const quoteCode = fs.readFileSync(path.join(ROOT, 'core', 'kindle-quote.js'), 'utf8');
+    assertStrictES5('core/kindle-metrics.js', metricsCode);
+    assertStrictES5('core/kindle-quote.js', quoteCode);
+    const handlers = {}, timers = {}, rows = [];
+    const source = {
+      textContent: '‘', offsetHeight: 40, scrollWidth: 9, family: 'private face',
+      getBoundingClientRect: () => ({left: 100, right: 108.89})
+    };
+    const drawn = {...source, family: 'fzys, sans-serif', scrollWidth: 32, getAttribute: () => 'private-id'};
+    const root = {querySelector: () => source, querySelectorAll: () => [drawn]};
+    const result = {content: [{id: 'private-id', _offset: 12345, text: '‘', rect: {w: 8.89}}, {text: 'private text'}]};
+    const doc = {
+      addEventListener() {}, getElementById: () => root,
+      createRange: () => ({
+        selectNodeContents(node) { this.node = node; },
+        getBoundingClientRect() { return {left: 100, right: this.node === source ? 108.89 : 132}; }
+      })
+    };
+    const win = {
+      k_collect(node, data) { assert.strictEqual(this, win); assert.strictEqual(data, 42); return result; },
+      getComputedStyle: node => ({fontFamily: node.family, fontSize: '32px', textIndent: '0px'}),
+      __WB_KINDLE_BEAUTY__: {getState: () => ({cfg: {enabled: false, inkIndent: false}})},
+      addEventListener(type, fn) { handlers[type] = fn; },
+      setTimeout(fn, ms) { timers[ms] = fn; }, clearTimeout() {}
+    };
+    const observe = vm.runInNewContext(quoteCode + metricsCode + '\nkindleTypeMetrics');
+    observe(win, doc, (cmd, async) => {
+      assert.strictEqual(async, true);
+      assert(/^type=[0-9,-]+$/.test(cmd));
+      rows.push(cmd.slice(5).split(',').map(Number));
+    });
+    handlers.load();
+    assert.strictEqual(win.k_collect(root, 42), result);
+    timers[100]();
+    assert.deepStrictEqual(rows[1].slice(2, 14), [1, 1, 0, 0, 0, 0, 6, 3200, 0, 889, 889, 889]);
+    assert.deepStrictEqual(rows[2].slice(8, 16), [1, 3200, 0, 889, 889, 3200, 0, 3200]);
+    doc.createRange = undefined;
+    timers[16000]();
+    assert.strictEqual(rows[3][13], -999999);
+    assert.strictEqual(rows[3][15], 3200);
+    assert(rows.every(row => row.length === 24));
+    console.log('  [PASS] Quote measurement, paint, delayed sample and missing Range');
+    const events = [], pending = [];
+    let clocked = {}, loaded = false, click;
+    const page = {id: 'readerContent'};
+    let perfTime = 0;
+    const timedPerf = vm.runInNewContext(metricsCode + '\nkindleReaderPerf', {Date: function () {return {valueOf: () => perfTime};}});
+    const meter = timedPerf({
+      addEventListener(type, cb) { if (type === 'click') click = cb; },
+      setTimeout(cb) { pending.push(cb); }, innerWidth: 758
+    }, {
+      body: {appendChild(el) { el.parentNode = this; }, removeChild(el) { el.parentNode = null; }},
+      getElementById() { return clocked; },
+      createElement() {
+        return {style: {}, get offsetWidth() {
+          return loaded ? (this.textContent === 'iii' ? 79 : 264) : 180;
+        }};
+      }
+    }, (value, async) => {
+      assert(async && /^perf=[0-9,]+$/.test(value));
+      events.push(value.slice(5).split(',').map(Number));
+    });
+    const local = {system: 'local:private', personal: true, css: '"private"'};
+    meter.font(local, 2);
+    perfTime = 1600;
+    pending.shift()();
+    assert.strictEqual(events[1][2], 2); // Do not count fallback as a match.
+    loaded = true;
+    meter.font({...local}, 2);
+    pending.shift()();
+    click({target:page, clientX:700});
+    meter.mapped(15);
+    clocked = {querySelector: () => true, querySelectorAll: () => ({length:320}), offsetHeight:900};
+    pending.shift()();
+    assert.deepStrictEqual(events[4].slice(2,5), [3,2,0]);
+    assert.deepStrictEqual(events[4].slice(6), [15,320,0,0,1]);
+    loaded = false;
+    meter.font({name:'private'}, 3);
+    pending.shift()();
+    loaded = true;
+    pending.shift()();
+    assert.deepStrictEqual(events[6].slice(2,4), [1,3]);
+    assert.deepStrictEqual(events[6].slice(8), [79,264,1]);
+    console.log('  [PASS] WebKit perf, fallback, measured local turn and delayed WOFF');
+    const correct = vm.runInNewContext(quoteCode + '\nkindleQuoteMeasure');
+    const stub = {
+      defaultView: { getComputedStyle: node => ({fontFamily: node.family}) },
+      createElement(tag) {
+        assert.strictEqual(tag, 'font');
+        return {
+          setAttribute(key, value) { this[key] = value; },
+          appendChild(node) { this.outerHTML = '<font face="' + this.face + '" data-wb-measure="1">' + node.nodeValue + '</font>'; }
+        };
+      }
+    };
+    const spans = ['‘', '’', "'", '，', '字', '‘', '’'].map((ch, i) => ({
+      family: i === 5 ? 'WBInk3, fzys' : i === 6 ? 'MYing Hei S' : '"PingFang SC", sans-serif',
+      firstChild: {nodeType: 3, nodeValue: ch},
+      replaceChild(next, old) { assert.strictEqual(old, this.firstChild); this.firstChild = next; next.parentNode = this; }
+    }));
+    const originalNodes = spans.map(x => x.firstChild);
+    const layer = {id: 'readerContentRenderContainer', querySelectorAll: () => spans};
+    const checked = correct(stub, layer, () => {
+      assert(spans.slice(0, 2).every(x => x.firstChild.face === 'STSong'));
+      assert(spans.slice(2).every((x, i) => x.firstChild === originalNodes[i + 2]));
+      const content = spans.slice(0, 2).map((node, i) => ({
+        text: originalNodes[i].nodeValue, html: '<span>' + node.firstChild.outerHTML + '</span>'
+      }));
+      return {content, randomHtml: content.map(x => x.html).reverse()};
+    }, null, []);
+    assert.deepStrictEqual(checked.randomHtml, ['<span>’</span>', '<span>‘</span>']);
+    assert.deepStrictEqual(checked.content.map(x => x.html), ['<span>‘</span>', '<span>’</span>']);
+    assert.throws(() => correct(stub, layer, () => { throw Error('reader'); }, null, []), /reader/);
+    assert(spans.every((node, i) => node.firstChild === originalNodes[i]));
+    console.log('  [PASS] Only default single quotes change during measurement, both page caches and DOM restored');
+  }
+  const displayCode = ['kindle-reader.js', 'kindle-display.js'].map(file =>
+    fs.readFileSync(path.join(ROOT, 'core', file), 'utf8')).join('\n');
   assertStrictES5('core/kindle-display.js', displayCode);
-  for (const mode of [0, 1, 2, 3]) {
+  for (const model of ['KPW1', 'KPW2', 'KPW3', 'KPW4', 'KPW5', 'KO2', 'KO3', 'KV', 'Generic']) {
+    const {win, doc} = createFakeDom('dom');
+    win.top = win;
+    const handlers = {}, turns = [];
+    win.addEventListener = (type, fn) => { handlers[type] = fn; };
+    win.XMLHttpRequest = function () {
+      this.open = this.setRequestHeader = () => {};
+      this.send = () => { this.status = 200; this.responseText = '4'; };
+    };
+    for (const id of ['wb-device', 'wb-direct-turn', 'readerContentRenderContainer', 'readerToolBar',
+                      'readerToolBar_nextPage', 'readerToolBar_prevPage']) {
+      const el = doc.body.appendChild(doc.createElement('div'));
+      el.setAttribute('id', id);
+      el.click = () => turns.push(id);
+    }
+    doc.getElementById('wb-device').setAttribute('data-session', 'test');
+    doc.getElementById('wb-device').setAttribute('data-model', model);
+    vm.runInNewContext(displayCode, win);
+    assert.strictEqual(win.__WB_LOCAL_DISPLAY__.webKitModel, model);
+    if (model === 'KV' || /^KO/.test(model)) {
+      const key = (code, other) => handlers.keydown(Object.assign({
+        keyCode: code, preventDefault() {}, stopPropagation() {}
+      }, other));
+      key(33); key(34); key(34, {repeat:true}); key(33, {target: {tagName:'INPUT'}});
+      key(34, {defaultPrevented:true}); key(34, {isTrusted:false});
+      const expected = ['readerToolBar_prevPage', 'readerToolBar_nextPage'];
+      assert.deepStrictEqual(turns, model === 'KV' ? expected : expected.reverse());
+      const panel = doc.body.appendChild(doc.createElement('div'));
+      panel.setAttribute('id','wb-navigation');
+      key(33);
+      assert.strictEqual(turns.length, 2);
+      doc.body.removeChild(panel);
+    } else {
+      assert.strictEqual(handlers.keydown, undefined);
+    }
+    win.__WB_INK_SYSTEM__ = '字'.repeat(0x5200);
+    win.localStorage.setItem('wb_ink_font_v1', '@STSong');
+    vm.runInNewContext(coreCode, win);
+    const css = doc.getElementById('wb-reader-style').textContent;
+    assert(css.includes(model === 'KPW1' ? 'font-family:STSong,' : 'font-family:STBShusong, STSong,'));
+  }
+  console.log('  [PASS] WebKit device fonts, Oasis/Voyage page keys, input and navigation guards');
+  for (const webkit of [false, true]) {
+    const {win, doc} = createFakeDom('dom');
+    const ids = ['readerContentRenderContainer','readerToolBar','wb-font-picker','wb-font-back',
+      'wb-font-next','wb-font-prev','wb-ink-2','wb-ink-3','wb-ink-4','wb-act-close'];
+    if (webkit) ids.push('wb-direct-turn');
+    for (const id of ids) doc.body.appendChild(doc.createElement('span')).setAttribute('id',id);
+    win.MutationObserver = function () { this.observe = this.disconnect = () => {}; };
+    win.__WB_INK_SYSTEM__ = '丁一' + '字'.repeat(0x5200-2);
+    const names = 'Local & Song\nLOCAL & SONG\nBad";}body{color:red\n霞鹜文楷\nMy third\nFourth';
+    if (webkit) {
+      win.__WB_LOCAL_DISPLAY__ = {families:names,webKitModel:'KPW1',controlsTurns:() => false};
+    } else {
+      win.__WB_PAPERWHITE__ = {};
+      win.__WB_FONT_FAMILIES__ = names;
+    }
+    const selected = webkit ? 3 : 4;
+    let reloads = 0;
+    win.location.reload = () => reloads++;
+    const panel = () => doc.getElementById('wb-root').innerHTML;
+    const click = id => doc.getElementById('wb-' + id).onclick();
+    const css = () => doc.getElementById('wb-reader-style').textContent;
+    vm.runInNewContext(coreCode, win);
+    win.__WB_KINDLE_BEAUTY__.openPanel();
+    click('font-picker');
+    assert(panel().includes('春风明月') && panel().includes('字体 1 / 2'));
+    assert.strictEqual((panel().match(/class="wb-ink-font-item"/g) || []).length, 4);
+    click('font-next');
+    assert(panel().includes('字体 2 / 2') && panel().includes('霞鹜文楷') && panel().includes('我的字体'));
+    assert(!panel().includes('body{') && !panel().includes('LOCAL &amp;'));
+    click('ink-' + selected);
+    assert(css().includes('"霞鹜文楷"') && css().includes('attr(data-wb-glyph)'));
+    assert(!css().includes('@font-face') && !doc.getElementById('wb-ink-face-' + selected));
+    click('font-back');
+    assert(panel().includes('霞鹜文楷') && panel().includes('应用排版'));
+    win.__WB_KINDLE_BEAUTY__.closePanel();
+    assert(!css().includes('霞鹜文楷'));
+    win.__WB_KINDLE_BEAUTY__.openPanel();
+    click('font-picker'); click('font-next'); click('ink-' + selected); click('act-close');
+    assert.strictEqual(win.localStorage.getItem('wb_ink_font_v1'), '@local:霞鹜文楷');
+    assert.strictEqual(reloads, 1);
+  }
+  for (const available of [true, false]) {
+    const {win, doc} = createFakeDom('dom');
+    for (const id of ['readerContentRenderContainer','readerToolBar']) {
+      doc.body.appendChild(doc.createElement('span')).setAttribute('id',id);
+    }
+    win.__WB_PAPERWHITE__ = {};
+    win.MutationObserver = function () { this.observe = this.disconnect = () => {}; };
+    win.__WB_INK_SYSTEM__ = '字'.repeat(0x5200);
+    win.__WB_FONT_FAMILIES__ = available ? 'Other\nLocal Face\nAdded' : 'Other\nAdded';
+    win.localStorage.setItem('wb_ink_font_v1', '@local:Local Face');
+    vm.runInNewContext(coreCode, win);
+    win.__WB_KINDLE_BEAUTY__.openPanel();
+    assert.strictEqual(doc.getElementById('wb-reader-style').textContent.includes('"Local Face"'), available);
+    assert.strictEqual(doc.getElementById('wb-root').innerHTML.includes('原版  ›'), !available);
+  }
+  console.log('  [PASS] Shared Kindle local font picker, bounded preview, filtering, cancel and apply');
+  for (const webkit of [true,false]) {
+    for (const cached of [true,false]) {
+      const {win,doc}=createFakeDom('dom');
+      for(const id of ['readerContentRenderContainer','readerToolBar','wb-font-picker'].concat(webkit?['wb-direct-turn']:[])){
+        doc.body.appendChild(doc.createElement('span')).setAttribute('id',id);
+      }
+      const glyph=doc.createElement('span');
+      glyph.className='wr_abs';glyph.textContent='一';
+      doc.getElementById('readerContentRenderContainer').appendChild(glyph);
+      const alias='WBInk'+'a'.repeat(24);
+      const families='LXGW WenKai'+(cached?'\t'+alias:'');
+      win.MutationObserver=function(){this.observe=this.disconnect=()=>{};};
+      win.__WB_INK_SYSTEM__='丁一春风明月'+'字'.repeat(0x5200-6);
+      if (webkit) win.__WB_LOCAL_DISPLAY__={families,webKitModel:'KPW1',controlsTurns:()=>false};
+      else {win.__WB_PAPERWHITE__={};win.__WB_FONT_FAMILIES__=families;}
+      win.localStorage.setItem('wb_ink_font_v1',webkit?'@local:霞鹜文楷':'@local:LXGW WenKai');
+      vm.runInNewContext(coreCode,win);
+      const style=doc.getElementById('wb-reader-style').textContent;
+      assert.equal(style.includes(alias),cached);
+      assert.equal(style.includes('attr(data-wb-glyph)'),!cached);
+      assert.equal(glyph.getAttribute('data-wb-glyph'),cached?null:'丁');
+      assert(!style.includes('undefined')&&!style.includes('@font-face'));
+      win.__WB_KINDLE_BEAUTY__.openPanel();
+      doc.getElementById('wb-font-picker').onclick();
+      const html=doc.getElementById('wb-root').innerHTML;
+      assert(html.includes('霞鹜文楷') && html.includes(cached?'已转换':'我的字体'));
+      assert.equal(html.includes(alias),cached);
+      if (cached) {
+        assert(!html.includes('LXGW WenKai'), 'preview must work without a separate source TTF');
+        assert(html.includes(String.fromCharCode(0x4e02,0x4e03,0x4e04,0x4e05)), 'preview must use remapped slots');
+      }
+    }
+  }
+  console.log('  [PASS] Same selection uses the cached TTF or maps glyphs at runtime on both readers');
+  for (const mode of [0, 1, 2, 3, 4]) {
     const {win, doc, listeners} = createFakeDom('dom');
     win.top = win;
+    const capture = {};
+    win.addEventListener = (type, fn) => { capture[type] = fn; };
     win.localStorage.setItem('wb_ink_wipe_steps_v1', '8');
     const ops = [];
     win.XMLHttpRequest = function () {
@@ -298,12 +605,17 @@ function run() {
       };
     };
     for (const id of ['wb-device', 'readerContentRenderContainer', 'readerToolBar',
-                      'readerContent', 'wb-swipe-off', 'wb-fullscreen', 'wb-speed-20', 'wb-wipe-6', 'wb-wipe-12']) {
+                      'readerContent', 'wb-swipe-off', 'wb-swipe-paint', 'wb-quit', 'wb-fullscreen', 'wb-speed-20', 'wb-wipe-6', 'wb-wipe-12']) {
       const el = doc.createElement('div');
       el.id = id;
       doc.body.appendChild(el);
     }
     const script = doc.getElementById('wb-device');
+    if (mode === 4) {
+      const direct = doc.createElement('script');
+      direct.id = 'wb-direct-turn';
+      doc.body.appendChild(direct);
+    }
     script.setAttribute('data-session', 'test');
     vm.runInNewContext(displayCode, win);
     assert(!script.getAttribute('data-session'));
@@ -313,16 +625,50 @@ function run() {
       listeners.touchstart({touches: [touch]});
       listeners.touchend({touches: [], changedTouches: [touch], target: touch.target});
       listeners.click(touch);
+      if (mode === 2) {
+        const device = win.__WB_LOCAL_DISPLAY__;
+        device.setTiming('paint');
+        assert.strictEqual(win.localStorage.getItem('wb_paperwhite_swipe_timing_v1'), 'paint');
+        listeners.touchstart({touches: [touch]});
+        listeners.touchend({touches: [], changedTouches: [touch], target: touch.target});
+        assert.deepStrictEqual(ops, ['?', '>']);
+        listeners.click(touch);
+        assert.strictEqual(ops.pop(), '>');
+      }
     }
     assert.deepStrictEqual(ops, mode === 3 ? ['?', '>12:10'] : mode === 2 ? ['?', '>'] : ['?']);
+    if (mode === 4) {
+      let hold;
+      const timer = win.setTimeout;
+      win.setTimeout = (fn, ms) => { assert.strictEqual(ms, 1200); hold = fn; };
+      capture.mousedown({clientX: 8, clientY: 8, button: 0});
+      hold();
+      win.setTimeout = timer;
+      const buttons = doc.getElementById('wb-navigation').getElementsByTagName('button');
+      assert.deepStrictEqual(buttons.map(b => b.textContent), ['收起', '回书架', '退出到 Kindle']);
+      buttons[0].onclick();
+      vm.runInNewContext(coreCode, win);
+      doc.getElementById('wb-native-action').onclick();
+      const panel = doc.getElementById('wb-root').innerHTML;
+      assert(!/退出全屏|模拟翻页|屏幕分步刷新/.test(panel));
+      assert(panel.includes('退出到 Kindle'));
+      doc.getElementById('wb-quit').onclick();
+      assert.deepStrictEqual(ops, ['?', 'h']);
+      continue;
+    }
     if (mode) {
       let hold;
       const timer = win.setTimeout;
       win.setTimeout = (fn, ms) => { assert.strictEqual(ms, 1200); hold = fn; };
       for (const expected of [false, true]) {
-        listeners.touchstart({touches: [{clientX: 10, clientY: 10}]});
+        capture.touchstart({touches: [{clientX: 10, clientY: 10}]});
         hold();
-        listeners.touchend({touches: [], changedTouches: []});
+        capture.touchend({target: doc.body, preventDefault() {}, stopImmediatePropagation() {}});
+        const buttons = doc.getElementById('wb-navigation').getElementsByTagName('button');
+        assert.deepStrictEqual(buttons.map(b => b.textContent),
+          ['收起', '回书架', expected ? '全屏' : '退出全屏', '退出到 Kindle']);
+        buttons[2].onclick();
+        assert(!doc.getElementById('wb-navigation'));
         assert.strictEqual(win.__WB_LOCAL_DISPLAY__.fullscreen(), expected);
       }
       win.setTimeout = timer;
@@ -340,6 +686,8 @@ function run() {
       assert.strictEqual(win.localStorage.getItem('wb_ink_wipe_steps_v1'), '8');
     }
     assert.strictEqual(html.includes('原生翻页'), mode === 2);
+    assert.strictEqual(html.includes('触发时机'), mode === 2);
+    assert.strictEqual(html.includes('退出到 Kindle'), !!mode);
     if (mode) {
       doc.getElementById('wb-fullscreen').onclick();
       assert.strictEqual(ops.pop(), 'r');
@@ -347,9 +695,46 @@ function run() {
       assert(doc.getElementById('wb-root').innerHTML.includes('wb-wipe-12'));
       doc.getElementById('wb-wipe-12').onclick();
       assert.strictEqual(win.localStorage.getItem('wb_ink_wipe_steps_v1'), '12');
+      doc.getElementById('wb-quit').onclick();
+      assert.strictEqual(ops.pop(), 'h');
     }
   }
   console.log('  [PASS] Local display capability, single touch signal and restore');
+
+  {
+    const session = new Map();
+    let reloads = 0;
+    function open(pathname, resize) {
+      const {win, doc} = createFakeDom('dom');
+      win.top = win;
+      win.location = {pathname, reload() { reloads++; }};
+      win.screen = {width: 600, height: 800};
+      win.innerHeight = 640;
+      win.sessionStorage = {getItem: k => session.get(k), setItem: (k,v) => session.set(k,v)};
+      win.setTimeout = callback => { callback(); };
+      win.XMLHttpRequest = function () {
+        this.open = this.setRequestHeader = () => {};
+        this.send = () => {
+          if (resize) win.innerHeight = 800;
+          this.status = 200;
+          this.responseText = '1';
+        };
+      };
+      const script = doc.createElement('script');
+      script.id = 'wb-device';
+      script.setAttribute('data-session', 'session');
+      doc.head.appendChild(script);
+      vm.runInNewContext(displayCode, win);
+    }
+    open('/wrwebsimplenjlogic/login', true);
+    open('/wrwebsimplenjlogic/reader/1', true);
+    open('/wrwebsimplenjlogic/shelf', false);
+    assert.strictEqual(reloads, 0);
+    open('/wrwebsimplenjlogic/shelf', true);
+    open('/wrwebsimplenjlogic/shelf', true);
+    assert.strictEqual(reloads, 1);
+  }
+  console.log('  [PASS] Only a resized short shelf reloads once');
 
   assert(fullBm.startsWith('javascript:'), 'bookmarklet-full.txt must start with javascript:');
   const decodedFull = decodeURIComponent(fullBm.slice('javascript:'.length));

@@ -14,8 +14,13 @@ import (
 	"time"
 )
 
+//go:embed core/kindle-reader.js
+var readerControls string
+
 //go:embed core/kindle-display.js
-var displayJS []byte
+var localBridge string
+
+var displayJS = []byte("(function () {\n" + readerControls + localBridge + "\n})();")
 
 const displayURL = "/__wb__/display"
 

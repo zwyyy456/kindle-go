@@ -26,6 +26,8 @@
   var BOOK_POS_KEY = 'wb_kindle_pos_v1';
   var paperwhite = win.__WB_PAPERWHITE__;
   var localDisplay = win.__WB_LOCAL_DISPLAY__;
+  var directTurn = !!doc.getElementById('wb-direct-turn');
+  var perf = directTurn && localDisplay && localDisplay.perf;
   var SAMPLE_TEXT = '\u6625\u98ce\u660e\u6708\uff0c\u5c71\u6c34\u4eba\u5bb6\u3002';
   var SAMPLE_SHORT = '\u6625\u98ce\u660e\u6708';
 
@@ -327,13 +329,51 @@
   var inkFonts = [];
   var inkObserver = null;
   var inkContainer = null;
-  if (inkTable.length === 0x5200 && win.MutationObserver) {
-    inkFonts.push(
-      {name: '\u5b8b\u4f53', system: 'STSong', css: 'STSong, Songti SC, serif'},
-      {name: '\u6977\u4f53', system: 'STKai', css: 'STKai, STKaiti, Kaiti SC, serif'},
-      {name: '\u9ed1\u4f53', system: 'STHeiti', css: 'STHeiti, Heiti SC, sans-serif'}
-    );
+  var lastInkChild = null;
+  if (inkTable.length === 0x5200 && (win.MutationObserver || directTurn)) {
+    // The STSongMedium.ttf family is STBShusong on newer WebKit images.
+    var newerInk = directTurn && localDisplay && localDisplay.webKitModel && localDisplay.webKitModel !== 'KPW1';
+    inkFonts.push({name: '宋体', system: 'STSong', css: newerInk ? 'STBShusong, STSong, serif' : 'STSong, Songti SC, serif'});
+    if (directTurn) {
+      inkFonts.push(newerInk ? {name: '黑体', system: 'STHeiti', css: 'STHeiti, "MYing Hei S", sans-serif'} :
+        {name: '黑体', system: 'MYing Hei S', css: '"MYing Hei S", sans-serif'});
+    } else {
+      inkFonts.push({name: '楷体', system: 'STKai', css: 'STKai, STKaiti, Kaiti SC, serif'},
+        {name: '黑体', system: 'STHeiti', css: 'STHeiti, Heiti SC, sans-serif'});
+    }
   }
+  // Keep the old system and WOFF preference keys. A family is independent
+  // of the file name, scan order, and number of installed weights.
+  var devicePicker = !!(paperwhite || directTurn);
+  var fontPage = 0;
+  var pageSize = 4;
+  function addLocalFamilies(selected) {
+    if (!devicePicker || inkTable.length !== 0x5200 || !(win.MutationObserver || directTurn)) { return; }
+    var catalog = paperwhite ? win.__WB_FONT_FAMILIES__ : localDisplay && localDisplay.families;
+    if (paperwhite) { delete win.__WB_FONT_FAMILIES__; }
+    else if (localDisplay) { delete localDisplay.families; }
+    if (typeof catalog !== 'string' || catalog.length > 64 * 160) { return; }
+    var names = catalog.split('\n'), seen = {};
+    for (var n = 0; n < names.length && n < 64; n++) {
+      var fields = names[n].split('\t'), name = fields[0], key = 'local:' + name;
+      if (fields.length === 2 && fields[1] === 'system-kai' && /^(STKai|STKaiti|Kaiti SC)$/.test(name)) {
+        if (directTurn) {
+          if (selected === '@STKai') { inkIndex = inkFonts.length; }
+          inkFonts.push({name:'楷体', system:'STKai', css:'"' + name + '", serif'});
+        }
+        continue;
+      }
+      if (fields.length > 2 || (fields.length === 2 && !/^WBInk[0-9a-f]{24}$/.test(fields[1]))) { continue; }
+      if (!name || name.length > 128 || /[\x00-\x1f\x7f"\\<>;{}]/.test(name) || seen[key.toLowerCase()]) { continue; }
+      seen[key.toLowerCase()] = true;
+      var wenKai = name === 'LXGW WenKai' || name === '霞鹜文楷';
+      if (selected === '@' + key || (wenKai && (selected === '@local:霞鹜文楷' || selected === '@local:LXGW WenKai'))) { inkIndex = inkFonts.length; }
+      var cached = fields[1] || '';
+      inkFonts.push({name:wenKai ? '霞鹜文楷' : name, system:key, personal:true, cached:cached,
+        css:cached ? '"' + cached + '", fzys, sans-serif' : '"' + name + '", STBShusong, STSong, serif'});
+    }
+  }
+
   var inkKey = 'wb_ink_font_v1';
   var inkIndex = -1;
   // Preview changes paint immediately, but the page still uses the saved face's widths.
@@ -350,6 +390,7 @@
       // A previously selected extension may now be supplied by the device.
       if (selected === '@' + device.system || selected === device.name) { inkIndex = i; }
     }
+    addLocalFamilies(selected);
     for (var n = 0; n < local.length; n++) {
       var f = local[n];
       for (i = 0; i < devices; i++) {
@@ -367,6 +408,7 @@
   // Keep the site's measured text nodes and hit boxes intact. Only paint the
   // visible glyph with a system face, at the original absolute position.
   function paintSystemGlyphs(layer) {
+    var began = perf && +new Date();
     var nodes = layer.querySelectorAll('.wr_abs');
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
@@ -381,6 +423,7 @@
       });
       if (el.getAttribute('data-wb-glyph') !== label) { el.setAttribute('data-wb-glyph', label); }
     }
+    if (perf) { perf.mapped(+new Date() - began); }
   }
 
   // The small, offline bookmarklet uses this same ES5 function.
@@ -548,6 +591,7 @@
         paintSystemGlyphs(next);
         var result = replace.call(this, next, previous);
         inkContainer = next;
+        lastInkChild = next.lastChild;
         return result;
       }
       return replace.call(this, next, previous);
@@ -561,20 +605,32 @@
   }
 
   function watchSystemGlyphs(container) {
-    if (inkContainer === container) { return; }
+    if (inkContainer === container) {
+      // Mesquite has no MutationObserver. A page can finish layout in
+      // place, after the first poll has already seen the empty container.
+      if (container && !inkObserver && container.lastChild !== lastInkChild) {
+        paintSystemGlyphs(container);
+        lastInkChild = container.lastChild;
+      }
+      return;
+    }
     if (inkWipe) { inkWipe.stop(); }
     if (releaseInkSwap) { releaseInkSwap(); releaseInkSwap = null; }
     if (inkObserver) {
       inkObserver.disconnect();
       inkObserver = null;
-      var old = inkContainer ? inkContainer.querySelectorAll('.wr_abs') : [];
+    }
+    if (inkContainer) {
+      var old = inkContainer.querySelectorAll('.wr_abs');
       for (var i = 0; i < old.length; i++) { old[i].removeAttribute('data-wb-glyph'); }
     }
     inkContainer = container;
+    lastInkChild = container && container.lastChild;
     if (container) {
       paintSystemGlyphs(container);
       var parent = doc.getElementById('readerContent');
       prepareInkSwap(parent);
+      if (!win.MutationObserver) { return; }
       inkObserver = new win.MutationObserver(function (changes) {
         var current = doc.getElementById('readerContentRenderContainer');
         if (!current) { return; }
@@ -688,7 +744,26 @@
       '#wb-root .wb-ink-body .wb-row-l { white-space:nowrap; width:1%; }\n' +
       '#wb-root .wb-ink-body .wb-row { padding:5px 0; }\n' +
       '#wb-root .wb-ink-body .wb-faces { white-space:normal; }\n' +
+      '#wb-root #wb-font-picker {max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}\n' +
+      '#wb-root .wb-ink-font-list {padding:0 12px; font-size:16px; text-align:left;}\n' +
+      '#wb-root .wb-ink-font-item {display:table; table-layout:fixed; width:100%; border-bottom:1px solid #aaa; cursor:pointer;}\n' +
+      '#wb-root .wb-ink-font-item > span {display:table-cell; vertical-align:middle; padding:8px 4px;}\n' +
+      '#wb-root .wb-ink-font-mark {width:2.6em; text-align:center; font-weight:bold;}\n' +
+      '#wb-root .wb-ink-font-name {width:50%; font-weight:bold; overflow:hidden; text-align:left; word-break:break-all;}\n' +
+      '#wb-root .wb-ink-font-name b {display:block; line-height:1.25; max-height:2.5em; overflow:hidden;}\n' +
+      '#wb-root .wb-ink-font-name small {display:block; font-weight:normal; font-size:0.82em;}\n' +
+      '#wb-root .wb-ink-font-sample {font-size:1.3em; white-space:nowrap; text-align:right; overflow:hidden;}\n' +
+      '#wb-root .wb-ink-font-pages {text-align:center; padding:8px 0;}\n' +
+      '#wb-root .wb-ink-font-pages .wb-btn {min-width:30%; margin:0 6px; padding:8px 14px;}\n' +
+      '#wb-root.wb-kpw1 .wb-ink-font-list {font-size:24px;}\n' +
       '#wb-root .wb-faces .wb-btn { margin-top:2px; margin-bottom:2px; min-width:46px; max-width:100%; word-break:break-all; }\n' +
+      '#wb-root.wb-kpw1 .wb-row-l, #wb-root.wb-kpw1 .wb-head-c, #wb-root.wb-kpw1 .wb-val { font-size:24px; }\n' +
+      '#wb-root.wb-kpw1 .wb-btn { font-size:24px; line-height:32px; min-width:82px; padding:10px 14px; text-align:center; margin-left:10px; }\n' +
+      '#wb-root.wb-kpw1 .wb-faces .wb-btn { min-width:106px; }\n' +
+      '#wb-root.wb-kpw1 .wb-val { min-width:128px; }\n' +
+      '#wb-root.wb-kpw1 .wb-row { padding:6px 12px; border-color:#999; }\n' +
+      '#wb-root.wb-kpw1 .wb-row-l { width:24%; }\n' +
+      '#wb-root.wb-kpw1 .wb-row-r { text-align:left; white-space:normal; }\n' +
       '.wb-head { display:table; width:100%; border-bottom:1px solid #000000; background:#f2f2f2; }\n' +
       '.wb-head-cell { display:table-cell; vertical-align:middle; padding:8px 10px; }\n' +
       '.wb-head-l { text-align:left; width:30%; }\n' +
@@ -716,10 +791,16 @@
 
   var inkToolbar = null;
   var toolbarObserver = null;
+  var inkToolbarPadding = '';
+
+  function toolbarPadding(bar) {
+    return bar && bar.style.paddingBottom || '';
+  }
 
   function applyReaderStyles() {
     var c = state.cfg;
     var toolbar = state.mode === 'native' ? doc.getElementById('readerToolBar') : null;
+    inkToolbarPadding = toolbarPadding(toolbar);
     if (inkToolbar !== toolbar) {
       if (toolbarObserver) { toolbarObserver.disconnect(); }
       inkToolbar = toolbar;
@@ -732,8 +813,10 @@
         toolbarObserver.observe(toolbar, {attributes: true, attributeFilter: ['style']});
       }
     }
-    var systemFace = state.mode === 'native' && c.enabled && inkFonts[inkIndex] && inkFonts[inkIndex].system;
-    watchSystemGlyphs(systemFace ? doc.getElementById('readerContentRenderContainer') : null);
+    var activeFace = state.mode === 'native' && c.enabled && inkFonts[inkIndex];
+    var systemFace = activeFace && activeFace.system;
+    if (perf && state.mode === 'native') { perf.font(activeFace, inkIndex); }
+    watchSystemGlyphs(systemFace && !activeFace.cached ? doc.getElementById('readerContentRenderContainer') : null);
     if (inkWipe && (!c.enabled || state.mode !== 'native')) { inkWipe.stop(); }
     if (!c.enabled) {
       setStyleEl('wb-reader-style', '');
@@ -746,10 +829,18 @@
 
     if (state.mode === 'native') {
       var nativeStyle = '';
-      // The expanded toolbar gets extra bottom padding after pagination. Move
-      // only that blank area out of view so it cannot cover the last lines.
-      var extra = toolbar && parseFloat(toolbar.style.paddingBottom);
-      if (extra > 0 && isFinite(extra)) {
+      var extra = parseFloat(inkToolbarPadding);
+      if (directTurn && toolbar) {
+        // Mesquite's fixed window and the page scroll layer may have
+        // different bounds. Use the same containing block as the text.
+        // WeRead writes this padding inline with !important after pagination.
+        if (extra > 0) {
+          toolbar.style.setProperty('padding-bottom', '0px', 'important');
+          inkToolbarPadding = toolbarPadding(toolbar);
+        }
+        nativeStyle += '#readerPageScroll > #readerToolBar{position:absolute !important;' +
+          'bottom:0 !important;height:26pt !important;line-height:26pt !important;}';
+      } else if (extra > 0 && isFinite(extra)) {
         nativeStyle += '#readerToolBar.readerToolBar_Expand{bottom:-' + extra + 'px !important;}';
       }
       if (c.inkWeight) {
@@ -784,11 +875,11 @@
           setStyleEl('wb-ink-face-' + inkIndex, '@font-face{font-family:WBInk' + inkIndex +
             ';src:url("' + inkFonts[inkIndex].url + '") format("woff");font-display:block;}');
         }
-        var family = systemFace ? inkFonts[inkIndex].css : 'WBInk' + inkIndex + ', fzys, sans-serif';
+        var family = systemFace ? activeFace.css : 'WBInk' + inkIndex + ', fzys, sans-serif';
         nativeStyle += layer + 'p,' + layer + 'p span,' + layer + '.wr_abs' +
           '{font-family:' + family + ' !important;}' +
           layer + '.wr_abs{white-space:nowrap !important;text-align:center !important;}';
-        if (systemFace) {
+        if (systemFace && !activeFace.cached) {
           var target = layer + '.wr_abs[data-wb-glyph]';
           nativeStyle += target + '{visibility:hidden !important;}' +
             target + '::before{content:attr(data-wb-glyph);position:absolute;left:0;top:0;width:100%;' +
@@ -1707,6 +1798,7 @@
 
   function renderInkPanel(root) {
     var cfg = state.cfg;
+    if (directTurn) { root.className = 'wb-kpw1'; }
     if (!inkDraft) {
       inkDraft = {inkLine: cfg.inkLine, inkMargin: cfg.inkMargin,
         inkParagraph: cfg.inkParagraph, inkIndent: cfg.inkIndent};
@@ -1739,6 +1831,56 @@
       return row(label, button(key + '-dec', '\u2212', false, function () { adjust(-step); }) +
         '<span class="wb-val">' + text + '</span>' +
         button(key + '-inc', '+', false, function () { adjust(step); }));
+    }
+    function mount(markup) {
+      root.innerHTML = markup;
+      if (state.panelView === 'ink-fonts') { root.scrollTop = 0; }
+      for (var key in handlers) {
+        if (handlers.hasOwnProperty(key)) { bindAction(doc.getElementById('wb-' + key), handlers[key]); }
+      }
+    }
+    function showFonts(page) {
+      fontPage = page;
+      state.panelView = 'ink-fonts';
+      renderPanel();
+    }
+    function fontItem(index) {
+      var face = inkFonts[index], selected = index === inkIndex;
+      var source = !face ? '微信读书' : face.cached ? '已转换' : face.personal ? '我的字体' : face.system ? '系统字体' : '扩展字体';
+      var sample = SAMPLE_SHORT, family = face && face.css;
+      // Render cached previews in the same slot encoding as the reading layer.
+      // A bundled face has no second, unconverted font on the device.
+      if ((face && face.cached || !family && (!face || selected)) && inkTable.length === 0x5200) {
+        if (!family) { family = face ? 'WBInk' + index + ', fzys' : 'fzys'; }
+        sample = sample.replace(/[\u4e00-\u9fff]/g, function (ch) {
+          var slot = inkTable.indexOf(ch);
+          return slot < 0 ? ch : String.fromCharCode(0x4e00 + slot);
+        });
+      }
+      handlers['ink-' + index] = function () { if (!selected) { chooseInkFont(index); } };
+      return '<div class="wb-ink-font-item" id="wb-ink-' + index + '"><span class="wb-ink-font-mark">' +
+        (selected ? '已选' : '') + '</span><span class="wb-ink-font-name"><b>' +
+        escapeHtml(face ? face.name : '原版') + '</b><small>' + source + '</small></span>' +
+        '<span class="wb-ink-font-sample"' + (family ? ' style="font-family:' + escapeHtml(family) + '"' : '') + '>' +
+        (family ? escapeHtml(sample) : '点按预览') + '</span></div>';
+    }
+    if (state.panelView === 'ink-fonts') {
+      var pages = Math.ceil((inkFonts.length + 1) / pageSize);
+      var list = '<div class="wb-head wb-ink-head"><div class="wb-head-cell wb-head-l">' +
+        button('font-back', '返回', false, function () { openPanel('main'); }) +
+        '</div><div class="wb-head-cell wb-head-c">字体 ' + (fontPage + 1) + ' / ' + pages +
+        '</div><div class="wb-head-cell wb-head-r">' +
+        button('act-close', changed ? '应用排版' : '完成', changed, finish) +
+        '</div></div><div class="wb-ink-font-list">';
+      var first = fontPage * pageSize - 1;
+      for (var f = first; f < Math.min(first + pageSize, inkFonts.length); f++) { list += fontItem(f); }
+      if (pages > 1) {
+        list += '<div class="wb-ink-font-pages">' +
+          (fontPage ? button('font-prev', '上一页', false, function () { showFonts(fontPage - 1); }) : '') +
+          (fontPage + 1 < pages ? button('font-next', '下一页', false, function () { showFonts(fontPage + 1); }) : '') + '</div>';
+      }
+      mount(list + '</div>');
+      return;
     }
     function faceButton(index) {
       var face = inkFonts[index];
@@ -1782,7 +1924,12 @@
       button('act-close', changed ? '\u5e94\u7528\u6392\u7248' : '\u5b8c\u6210', changed, finish) +
       '</div><div class="wb-head-cell wb-head-c">\u6392\u7248\u8bbe\u7f6e</div><div class="wb-head-cell wb-head-r">' +
       button('ink-disable', '\u5173\u95ed\u7f8e\u5316', false, disable) + '</div></div><div class="wb-body wb-ink-body">';
-    if (inkFonts.length) {
+    if (inkFonts.length && devicePicker) {
+      var current = inkFonts[inkIndex];
+      html += row('字体', button('font-picker', (current ? current.name : '原版') + '  ›', false, function () {
+        showFonts(Math.floor((inkIndex + 1) / pageSize));
+      }));
+    } else if (inkFonts.length) {
       var faces = faceButton(-1);
       for (var i = 0; i < inkFonts.length; i++) { faces += faceButton(i); }
       html += row('\u5b57\u4f53', faces, 'wb-faces');
@@ -1806,47 +1953,42 @@
         html += row('翻页速度', speedButton(5, '快速') + speedButton(10, '标准') + speedButton(20, '舒缓'));
       }
     }
-    if (localDisplay) {
-      if (localDisplay.supported && localDisplay.fullscreen()) {
-        html += row('原生翻页', button('swipe-off', '关', !localDisplay.swipe, function () {
-          if (localDisplay.swipe) { localDisplay.toggleSwipe(); renderPanel(); }
-        }) + button('swipe-on', '开', localDisplay.swipe, function () {
-          if (!localDisplay.swipe) { localDisplay.toggleSwipe(); renderPanel(); }
-        }));
-      }
-      html += row('显示', fullRefreshBtn + button('fullscreen', localDisplay.fullscreen() ? '退出全屏' : '全屏', false, function () {
-        closePanel();
-        localDisplay.toggleScreen();
-      }) + button('shelf', '回书架', false, function () { win.location.href = '/wrwebsimplenjlogic/shelf'; }));
-    } else if (paperwhite) {
-      if (paperwhite.supported) {
-        var swipeOn = !!paperwhite.enabled();
-        html += row('\u7ffb\u9875\u52a8\u753b',
+    var device = paperwhite || localDisplay;
+    if (device) {
+      if (device.supported && (!localDisplay || device.fullscreen())) {
+        var swipeOn = !!device.enabled();
+        html += row(localDisplay ? '原生翻页' : '翻页动画',
           button('swipe-off', '\u5173', !swipeOn, function () {
-            if (paperwhite.enabled()) {
-              paperwhite.toggle();
+            if (device.enabled()) {
+              device.toggle();
               renderPanel();
             }
           }) + button('swipe-on', '\u5f00', swipeOn, function () {
-            if (!paperwhite.enabled()) {
-              paperwhite.toggle();
+            if (!device.enabled()) {
+              device.toggle();
               renderPanel();
             }
           }));
         if (swipeOn) {
           html += row('触发时机',
-            button('swipe-touch', '松手时 0.2.0', paperwhite.timing() === 'touch', function () {
-              paperwhite.setTiming('touch');
+            button('swipe-touch', '松手时 0.2.0', device.timing() === 'touch', function () {
+              device.setTiming('touch');
               renderPanel();
-            }) + button('swipe-paint', '换页后 0.3.0', paperwhite.timing() === 'paint', function () {
-              paperwhite.setTiming('paint');
+            }) + button('swipe-paint', '换页后 0.3.0', device.timing() === 'paint', function () {
+              device.setTiming('paint');
               renderPanel();
             }));
         }
       }
+      if (localDisplay && device.toggleScreen) {
+        html += row('显示', button('fullscreen', device.fullscreen() ? '退出全屏' : '全屏', false, function () {
+          closePanel();
+          device.toggleScreen();
+        }));
+      }
       html += row('导航', fullRefreshBtn +
-        button('shelf', '回书架', false, paperwhite.shelf) +
-        button('quit', '退出到 Kindle', false, paperwhite.exit));
+        button('shelf', '回书架', false, device.shelf) +
+        button('quit', '退出到 Kindle', false, device.exit));
     } else {
       var tools = fullRefreshBtn;
       if ((doc.fullscreenEnabled && doc.documentElement.requestFullscreen && doc.exitFullscreen) ||
@@ -1855,10 +1997,7 @@
       }
       html += row('\u663e\u793a', tools);
     }
-    root.innerHTML = html + '</div>';
-    for (var key in handlers) {
-      if (handlers.hasOwnProperty(key)) { bindAction(doc.getElementById('wb-' + key), handlers[key]); }
-    }
+    mount(html + '</div>');
   }
 
   function renderPanel() {
@@ -2158,10 +2297,15 @@
       if (!changed && state.mode === 'native') {
         var bar = doc.getElementById('readerToolBar');
         var action = doc.getElementById('wb-native-action');
-        if (bar !== inkToolbar) { applyReaderStyles(); }
+        // Mesquite lacks MutationObserver. The site's onload handler adds
+        // inline padding after our first pass, including on the same node.
+        if (bar !== inkToolbar || (!toolbarObserver && toolbarPadding(bar) !== inkToolbarPadding)) {
+          applyReaderStyles();
+        }
         if (!action || !action.onclick || action.parentNode !== (bar || doc.body)) { updateFooter(); }
       }
-      if (!changed && state.mode === 'native' && state.cfg.enabled && inkFonts[inkIndex] && inkFonts[inkIndex].system) {
+      if (!changed && state.mode === 'native' && state.cfg.enabled && inkFonts[inkIndex] &&
+          inkFonts[inkIndex].system && !inkFonts[inkIndex].cached) {
         watchSystemGlyphs(doc.getElementById('readerContentRenderContainer'));
       }
       if (!changed && state.mode === 'dom' && state.contentEl) {
@@ -2200,10 +2344,14 @@
           var menu = doc.getElementById('wb-wipe-menu');
           if (menu) { menu.parentNode.removeChild(menu); }
         }
-        inkWipe = createInkWipe(win, doc, function () {
-          return state.mode === 'native' && state.cfg.enabled && !state.panelOpen &&
-            !(localDisplay && localDisplay.controlsTurns());
-        });
+        // On Mesquite 5.6.1.1 even a previously saved wipe must not arm
+        // the replaceChild hook. Leave the original reader in charge.
+        if (!directTurn) {
+          inkWipe = createInkWipe(win, doc, function () {
+            return state.mode === 'native' && state.cfg.enabled && !state.panelOpen &&
+              !(localDisplay && localDisplay.controlsTurns());
+          });
+        }
       }
       doc.addEventListener('click', onDocClick, false);
       doc.addEventListener('keydown', onKeyDown, false);

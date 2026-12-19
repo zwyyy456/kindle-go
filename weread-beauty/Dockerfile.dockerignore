@@ -4,4 +4,7 @@
 !weread-beauty/*.html
 !weread-beauty/core/weread-beauty-core.js
 !weread-beauty/core/kindle-display.js
+!weread-beauty/core/kindle-reader.js
+!weread-beauty/core/kindle-metrics.js
+!weread-beauty/core/kindle-quote.js
 !weread-beauty/prepare_ink_font.py
