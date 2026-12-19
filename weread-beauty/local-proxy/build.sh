@@ -10,21 +10,27 @@ mkdir -p "$DIST_DIR"
 stage="$(mktemp -d "$DIST_DIR/.local-proxy.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
-root="$stage/weread-local-proxy"
+# The W4 extension ID and folder preserve installed fonts on upgrades.
+case "$#:${1:-}" in
+    0:|1:webkit|1:kpw1-webkit) ;;
+    *) echo 'Usage: sh build.sh [webkit]' >&2; exit 1 ;;
+esac
+name=weread-kpw1-webkit
+root="$stage/$name"
 mkdir -p "$root/fonts"
-
-cp package/config.xml package/menu.json package/start.sh package/loopback.sh package/open-fonts.sh package/stop.sh README.md "$root/"
-cp package/framebuffer.lua ../standalone/fullscreen/screen.lua ../standalone/fullscreen/turn.lua "$root/"
-chmod +x "$root/start.sh" "$root/open-fonts.sh" "$root/stop.sh"
+cp package/config.xml package/menu.json package/start.sh package/loopback.sh package/stop.sh \
+    package/webkit.lua ../core/kindle-fonts.sh ../core/kindle-fonts.conf README.md "$root/"
+sh -n "$root/kindle-fonts.sh"
+chmod +x "$root/start.sh" "$root/stop.sh"
 sh -n "$root/start.sh"
 sh -n "$root/loopback.sh"
-sh -n "$root/open-fonts.sh"
 sh -n "$root/stop.sh"
 
-# Embed the device glyph table if present (enables STSong / STKai / STHeiti).
-if [ -f "$WB_DIR/fonts/ink/fzys-v1.table" ]; then
-    cp "$WB_DIR/fonts/ink/fzys-v1.table" "$root/fonts/"
-fi
+cp ../core/kindle-runtime.sh ../core/browser.awk "$root/"
+sh -n "$root/kindle-runtime.sh"
+cp ../core/kindle-exit.sh "$root/exit.sh"
+sh -n "$root/exit.sh"
+sh ../font-cache/build.sh "$root"
 
 # Optionally copy pre-built .woff fonts from EXTRA_FONTS directory.
 if [ -n "${EXTRA_FONTS:-}" ] && [ -d "$EXTRA_FONTS" ]; then
@@ -35,16 +41,21 @@ if [ -n "${EXTRA_FONTS:-}" ] && [ -d "$EXTRA_FONTS" ]; then
     done
 fi
 
-# Cross-compile static ARMv7 binary (zero libc / armel vs armhf ABI dependency).
-GOARM_VAL="${GOARM:-7}"
+out="$DIST_DIR/WeRead-Beauty-WebKit-W13.zip"
+export GOTOOLCHAIN=go1.22.12 GOARM=7,softfloat
+[ "$(go env GOVERSION)" = go1.22.12 ] || {
+    echo 'WebKit requires Go 1.22.12' >&2
+    exit 1
+}
+python3 kpw1-overlay.py "$(go env GOROOT)" "$stage" webkit
+set -- -tags=webkit -buildvcs=false "-overlay=$stage/overlay.json"
 (
     cd "$WB_DIR"
-    CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM="$GOARM_VAL" \
-        go build -trimpath -ldflags="-s -w" -o "$root/weread-proxy" .
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM="${GOARM:-7}" \
+        go build "$@" -trimpath -ldflags="-s -w" -o "$root/weread-proxy" .
 )
 
-out="$DIST_DIR/WeRead-local-proxy.zip"
-(cd "$stage" && COPYFILE_DISABLE=1 bsdtar --format zip -cf package.zip weread-local-proxy)
+(cd "$stage" && COPYFILE_DISABLE=1 bsdtar --format zip -cf package.zip "$name")
 unzip -tq "$stage/package.zip"
 mv "$stage/package.zip" "$out"
 ls -lh "$out"

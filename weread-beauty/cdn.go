@@ -104,7 +104,7 @@ func (c *cacheCapture) Write(b []byte) (int, error) {
 func (p *proxy) sendCDN(w http.ResponseWriter, r *http.Request, typ, key string, src io.Reader) {
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	// The original multi-megabyte face stays only in the browser cache.
-	if key == inkFontPath {
+	if key == inkFontPath || (legacyWebKitBuild && p.kual) {
 		p.stream(w, r, 200, typ, src)
 		return
 	}

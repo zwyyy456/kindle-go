@@ -1,5 +1,5 @@
 -- Run from local-proxy/ with LuaJIT. No framebuffer or window system required.
-local fb = dofile("package/framebuffer.lua")
+local fb = dofile("../core/framebuffer.lua")
 local function zero() return 0 end
 local function yes() return true end
 local function no() return false end
@@ -10,7 +10,7 @@ for _,code in ipairs({138,150}) do
     local direction,steps,delay = fb.decode(string.char(code))
     local forward = code == 138
     assert(direction == (forward and ">" or "<") and steps == 12 and delay == 10)
-    for _,width in ipairs({758,1072}) do
+    for _,width in ipairs({758,1072,1264}) do
         local boundary, updates, ms = forward and width or 0, 0, 0
         local function poll(t) ms = ms+t; return false end
         local function submit(left,w)

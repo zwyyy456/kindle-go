@@ -20,11 +20,8 @@ import (
 )
 
 const (
-	mainHost = "weread.qq.com"
-	cdnHost  = "cdn.weread.qq.com"
-	// A new path keeps previously cached reader scripts with cross-origin
-	// font URLs out of the browser's one-day cache.
-	cdnPrefix   = "/__wb__/cdn-v2"
+	mainHost    = "weread.qq.com"
+	cdnHost     = "cdn.weread.qq.com"
 	kindleAgent = "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+"
 	maxRequest  = 1 << 20
 	maxResponse = 12 << 20
@@ -98,7 +95,15 @@ func (p *proxy) sameOrigin(origin string) bool {
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if n := p.requests.Add(1); p.kual && n <= 48 {
+	n := p.requests.Add(1)
+	webKit := legacyWebKitBuild && p.kual && p.display != nil && p.display.profile != ""
+	if webKit && r.Method == "GET" {
+		var finish func()
+		if w, finish = traceFont(w, r, n); finish != nil {
+			defer finish()
+		}
+	}
+	if p.kual && n <= 48 {
 		out := &startupResponse{ResponseWriter: w, id: n, status: http.StatusOK}
 		w = out
 		route := startupRoute(r)
@@ -171,7 +176,18 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/javascript")
+			if webKit {
+				io.WriteString(w, "(function () {\n")
+				// Only KPW1 has confirmed narrow default quote measurements.
+				if p.display.model == "KPW1" {
+					io.WriteString(w, quoteMeasureJS)
+				}
+				io.WriteString(w, typeMetricsJS)
+			}
 			w.Write(displayJS)
+			if webKit {
+				io.WriteString(w, "\n})();")
+			}
 			return
 		}
 	}
@@ -190,8 +206,12 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			a.serve(w, r)
 			return
 		}
+		if legacyWebKitBuild && p.kual && strings.HasPrefix(name, "/__wb__/ink-fonts/") {
+			log.Print("Kindle extension font URL not in current manifest")
+		}
 	}
-	cdn := strings.HasPrefix(name, cdnPrefix+"/")
+	image := legacyWebKitBuild && p.kual && strings.HasPrefix(name, kindleImagePrefix)
+	cdn := image || strings.HasPrefix(name, cdnPrefix+"/")
 	if cdn && r.Method == "POST" {
 		http.Error(w, "Read only", 405)
 		return
@@ -235,12 +255,19 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, cdn bool, refPat
 	target := *r.URL
 	target.Scheme = "https"
 	target.Host = mainHost
-	if cdn {
+	if legacyWebKitBuild && p.kual && strings.HasPrefix(target.Path, kindleImagePrefix) {
+		host, file, _ := strings.Cut(strings.TrimPrefix(target.Path, kindleImagePrefix), "/")
+		if !kindleImageHost(host) || file == "" {
+			http.NotFound(w, r)
+			return
+		}
+		target.Host, target.Path, target.RawPath = host, "/"+file, ""
+	} else if cdn {
 		target.Host = cdnHost
 		target.Path = strings.TrimPrefix(target.Path, cdnPrefix)
 		target.RawPath = ""
 	}
-	public := cdn && r.Method == "GET" && target.RawQuery == "" && (versionedCDN.MatchString(target.Path) || target.Path == inkFontPath)
+	public := target.Host == cdnHost && r.Method == "GET" && target.RawQuery == "" && (versionedCDN.MatchString(target.Path) || target.Path == inkFontPath)
 	if public {
 		if item, ok := p.cdn.get(target.Path); ok {
 			p.hits.Add(1)
@@ -309,8 +336,21 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, cdn bool, refPat
 		req = timing.trace(req)
 		defer timing.report(started)
 	}
-	p.upstream.Add(1)
-	resp, err := p.client.Do(req)
+	windowPage := legacyWebKitBuild && p.kual && p.display != nil && p.display.profile != "" && r.Method == "GET" &&
+		(r.URL.Path == "/wrwebsimplenjlogic/shelf" || r.URL.Path == loginPath || readerPath.MatchString(r.URL.Path))
+	if windowPage {
+		ctx, cancel := context.WithTimeout(req.Context(), p.client.Timeout)
+		defer cancel()
+		req = req.WithContext(ctx)
+	}
+	var resp *http.Response
+	for attempt := 0; ; attempt++ {
+		p.upstream.Add(1)
+		resp, err = p.client.Do(req)
+		if !windowPage || err == nil || !waitForKindleDNS(req.Context(), err, attempt) {
+			break
+		}
+	}
 	if timing != nil {
 		timing.response(resp, err)
 	}
@@ -318,7 +358,11 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, cdn bool, refPat
 		if timing == nil && p.kual && p.failures.Load() < 8 {
 			log.Printf("Upstream: route=%s error=%s", startupRoute(r), networkError(err))
 		}
-		p.badGateway(w)
+		if windowPage {
+			p.windowNetworkError(w, err)
+		} else {
+			p.badGateway(w)
+		}
 		return
 	}
 	defer resp.Body.Close()
@@ -326,6 +370,10 @@ func (p *proxy) forward(w http.ResponseWriter, r *http.Request, cdn bool, refPat
 }
 
 func (p *proxy) respond(w http.ResponseWriter, r *http.Request, resp *http.Response, target *url.URL, cdn, public bool) {
+	if legacyWebKitBuild && cdn && target.Host != cdnHost {
+		p.serveKindleImage(w, r, resp)
+		return
+	}
 	if enc := resp.Header.Get("Content-Encoding"); resp.ContentLength > maxResponse || enc != "" && enc != "identity" {
 		p.badGateway(w)
 		return
@@ -427,13 +475,24 @@ const loginPath = "/wrwebsimplenjlogic/login"
 var loginFontPreload = regexp.MustCompile(`(?i)<link\s+rel=["']preload["']\s+href=["']` + regexp.QuoteMeta(cdnPrefix+inkFontPath) + `["']\s+as=["']font["']\s*/?>`)
 
 var readerPath = regexp.MustCompile(`^/(wrwebsimplenjlogic|web|wrwebsimple)/reader(/|$)`)
+var headStart = regexp.MustCompile(`(?i)<head\s*>`)
 var bodyEnd = regexp.MustCompile(`(?i)</body\s*>`)
 var resources = strings.NewReplacer("https://cdn.weread.qq.com/", cdnPrefix+"/", "//cdn.weread.qq.com/", cdnPrefix+"/")
 var origins = strings.NewReplacer("https://weread.qq.com/", "/", "https://ink.weread.qq.com/", "/")
 
+// Mesquite cannot verify the CDN's newer TLS chain. Nuxt serializes URLs
+// with escaped slashes in page data and loads further chunks from JS.
+var mesquiteResources = strings.NewReplacer(
+	"https://cdn.weread.qq.com/web/wrwebsimplenjlogic/", cdnPrefix+"/web/wrwebsimplenjlogic/",
+	"src:url(https://rescdn.qqmail.com/weread/assets/mini_program/SourceHanSerifCN-Bold.ttf) format(\"truetype\")", "src:local(STSong)",
+)
+
 func (p *proxy) rewrite(s, mt, name string) string {
-	// Reader bundles embed @font-face in JavaScript strings. Leave other
-	// JS URLs (including the runtime's chunk loader) untouched.
+	if legacyWebKitBuild && p.kual {
+		s = mesquiteResources.Replace(s)
+		s = kindleImages.Replace(s)
+	}
+	// Reader bundles also embed @font-face in JavaScript strings.
 	if mt == "application/javascript" || mt == "text/javascript" {
 		return strings.ReplaceAll(s, "https://"+cdnHost+inkFontPath, cdnPrefix+inkFontPath)
 	}
@@ -442,16 +501,30 @@ func (p *proxy) rewrite(s, mt, name string) string {
 		return s
 	}
 	s = origins.Replace(s)
+	if legacyWebKitBuild && p.kual && name == "/wrwebsimplenjlogic/shelf" {
+		s = localShelfImages(s)
+	}
 	if p.kual && name == loginPath {
 		s = loginFontPreload.ReplaceAllString(s, "")
 	}
 	reader := readerPath.MatchString(name)
 	tag := ""
 	if p.kual && p.display != nil && (reader || name == loginPath || name == "/wrwebsimplenjlogic/shelf") {
-		tag = `<script id="wb-device" data-session="` + p.display.key + `" src="` + displayURL + `.js"></script>`
+		tag = p.display.scriptTag(reader)
+		// Ask for fullscreen before the shelf measures its viewport. Keep
+		// the same authenticated display protocol as every other page.
+		if name == "/wrwebsimplenjlogic/shelf" {
+			if idx := headStart.FindStringIndex(s); idx != nil {
+				return s[:idx[1]] + tag + s[idx[1]:]
+			}
+		}
 	}
 	if reader {
-		tag += `<script src="` + p.assets.script + `"></script>`
+		attr := ""
+		if legacyWebKitBuild && p.kual {
+			attr = ` id="wb-direct-turn"`
+		}
+		tag += `<script` + attr + ` src="` + p.assets.script + `"></script>`
 	}
 	if tag == "" {
 		return s

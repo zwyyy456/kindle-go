@@ -131,7 +131,12 @@ func (b *bundle) loadFonts(dir string, fonts *inkFonts) error {
 		}
 		version := fmt.Appendf(nil, "%s:%d:%d", name, info.Size(), info.ModTime().UnixNano())
 		file := asset{mime: "font/woff", fontPath: filepath.Join(dir, name), fontInfo: info}
-		uri := b.add("/__wb__/ink-fonts/"+url.PathEscape(name), file, version)
+		base := url.PathEscape(name)
+		if legacyWebKitBuild {
+			// Avoid round-tripping percent-encoded filenames through Mesquite.
+			base = fmt.Sprintf("%x.woff", sha256.Sum256([]byte(name)))
+		}
+		uri := b.add("/__wb__/ink-fonts/"+base, file, version)
 		fonts.faces = append(fonts.faces, face{strings.TrimSuffix(name, ".woff"), uri})
 	}
 	return nil

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -95,12 +96,63 @@ func run() error {
 	server := &http.Server{Addr: bind, Handler: p, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: p.client.Timeout + 15*time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ErrorLog: log.New(io.Discard, "", 0)}
-	if p.kual && p.origin == kindleOrigin && os.Getenv("WB_PROXY_DISPLAY") == "1" {
+	var home <-chan struct{}
+	var windowClosed <-chan struct{}
+	display := os.Getenv("WB_PROXY_DISPLAY")
+	webKit := legacyWebKitBuild && display == "webkit"
+	var exitHome bool
+	if p.kual {
+		// Count accepted sockets even if HTTP parsing fails before ServeHTTP.
+		var accepted atomic.Uint64
+		server.ConnState = func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				if n := accepted.Add(1); n <= 5 {
+					log.Printf("Local TCP accepted=%d", n)
+				}
+			}
+		}
+	}
+	if p.kual && p.origin == kindleOrigin && legacyWebKitBuild {
+		if !webKit {
+			logMesquiteCrash("/var/log/messages")
+		}
+		// Keep the indexed FAT inodes alive for the session. A reloaded
+		// inode can get a new number and fail the serving-time SameFile check.
+		// Leave descriptors for network traffic even on large font installations.
+		pinned := 0
+		for _, a := range assets.files {
+			if pinned >= 16 {
+				break
+			}
+			if a.fontInfo != nil {
+				f, err := a.openFont()
+				if err != nil {
+					log.Print("Kindle extension font unavailable at startup")
+					continue
+				}
+				defer f.Close()
+				pinned++
+			}
+		}
+	}
+	if webKit && (!p.kual || p.origin != kindleOrigin) {
+		return errors.New("WebKit requires the Kindle local proxy")
+	}
+	if p.kual && p.origin == kindleOrigin && (display == "1" || webKit) {
 		d, err := startDisplay(filepath.Dir(readyFile), "/mnt/us/koreader/luajit")
 		if err != nil {
+			if webKit {
+				return err
+			}
 			log.Printf("Display unavailable: %v", err)
 		} else {
 			p.display = d
+			home = d.home
+			defer func() {
+				if exitHome {
+					cleanupHomeExit(filepath.Dir(readyFile))
+				}
+			}()
 			defer d.close()
 		}
 	}
@@ -150,6 +202,27 @@ func run() error {
 		if applied {
 			defer loopbackRule(dir, "remove")
 		}
+		if webKit {
+			if err := p.display.openWebKit(); err != nil {
+				server.Close()
+				return err
+			}
+			windowClosed = p.display.done
+		} else if p.origin == kindleOrigin {
+			// A failed handoff can leave only the self-test in the HTTP log.
+			probes := p.requests.Load()
+			const messages = "/var/log/messages"
+			before, _ := os.Stat(messages)
+			defer func() {
+				if p.requests.Load() == probes {
+					log.Print("No HTTP request after local probe")
+					if applied {
+						loopbackRule(dir, "finish")
+					}
+					logBrowserHandoff(messages, before)
+				}
+			}()
+		}
 		if err := os.WriteFile(readyFile, []byte(fmt.Sprintln(os.Getpid())), 0600); err != nil {
 			server.Close()
 			return fmt.Errorf("write KUAL ready file: %w", err)
@@ -158,6 +231,7 @@ func run() error {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	var reported uint64
+serving:
 	for {
 		select {
 		case err := <-done:
@@ -168,19 +242,27 @@ func run() error {
 				log.Printf("requests=%d upstream=%d cdn_hits=%d response_bytes_before_gzip=%d limited=%d proxy_errors=%d", count, p.upstream.Load(), p.hits.Load(), p.bytesOut.Load(), p.rejected.Load(), p.failures.Load())
 				reported = count
 			}
+		case <-windowClosed:
+			log.Print("WebKit window closed")
+			exitHome = true
+			break serving
+		case <-home:
+			exitHome = true
+			break serving
 		case <-ctx.Done():
-			timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := server.Shutdown(timeout); err != nil {
-				server.Close()
-				return err
-			}
-			if err := <-done; !errors.Is(err, http.ErrServerClosed) {
-				return err
-			}
-			return nil
+			break serving
 		}
 	}
+	timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(timeout); err != nil {
+		server.Close()
+		return err
+	}
+	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 func main() {

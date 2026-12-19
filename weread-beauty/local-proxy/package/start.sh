@@ -1,15 +1,17 @@
 #!/bin/sh
-# Run the on-device Go proxy from /tmp and keep the launch log with the extension.
-# Uses a private /32 alias on lo (10.254.254.1) instead of 127.0.0.1 because Kindle's
-# stock browser blocks 127.0.0.1/localhost with "Invalid Protocol".
+# Run the local proxy and one independent WebKit window.
 set -eu
 umask 077
 
-EXT_DIR="${WB_EXT_DIR:-/mnt/us/extensions/weread-local-proxy}"
+# KPW1 5.6.1.1 ships BusyBox ash with 'type' but no 'command' builtin.
+# KUAL may also start without the system administration directories.
+export PATH="${PATH:+$PATH:}/usr/bin:/bin:/usr/sbin:/sbin"
+
+EXT_DIR="${WB_EXT_DIR:-/mnt/us/extensions/weread-kpw1-webkit}"
 RUN_DIR="${WB_RUN_DIR:-/tmp/weread-local-proxy}"
 ALIAS_IP="${WB_ALIAS_IP:-10.254.254.1}"
 PORT="${WB_PORT:-8797}"
-TARGET_PATH="${1:-/}"
+PRODUCT="WeRead Beauty WebKit"
 
 say_eink() {
     if [ -x /usr/sbin/eips ]; then
@@ -19,7 +21,7 @@ say_eink() {
 
 fail() {
     echo "ERROR: $1" >&2
-    say_eink "WeRead Proxy: $1"
+    say_eink "${PRODUCT}: $1"
     exit 1
 }
 
@@ -29,7 +31,7 @@ setup_bind_host() {
         return 0
     fi
     # Never bind the proxy to wlan0. Only remove an alias this session owns.
-    if command -v ip >/dev/null 2>&1; then
+    if type ip >/dev/null 2>&1; then
         if ip addr show dev lo | grep -Fq "inet ${ALIAS_IP}/32 "; then
             echo "$ALIAS_IP"
             return 0
@@ -40,7 +42,7 @@ setup_bind_host() {
             return 0
         fi
     fi
-    if command -v ifconfig >/dev/null 2>&1 && ! ifconfig lo:wb >/dev/null 2>&1; then
+    if type ifconfig >/dev/null 2>&1 && ! ifconfig lo:wb >/dev/null 2>&1; then
         if ifconfig lo:wb "$ALIAS_IP" netmask 255.255.255.255 up; then
             echo ifconfig >"$RUN_DIR/alias" || return 1
             echo "$ALIAS_IP"
@@ -58,9 +60,9 @@ fi
 : >"$EXT_DIR/last-run.log"
 exec 2>>"$EXT_DIR/last-run.log"
 
-echo "WeRead local-proxy start" >&2
+echo "$PRODUCT start" >&2
 uname -srm >&2 || :
-case "$TARGET_PATH" in /|/fonts) ;; *) fail "Invalid start page" ;; esac
+case "${1:-webkit}" in webkit) ;; *) fail "Expected webkit" ;; esac
 
 [ -s "$EXT_DIR/weread-proxy" ] || fail "Missing weread-proxy binary"
 
@@ -74,7 +76,20 @@ abort_start() {
     fail "$1"
 }
 
-command -v lipc-set-prop >/dev/null 2>&1 || fail "Missing lipc-set-prop"
+[ -s "$EXT_DIR/kindle-runtime.sh" ] && [ -s "$EXT_DIR/webkit.lua" ] || fail "Incomplete install"
+. "$EXT_DIR/kindle-runtime.sh"
+wb_probe_runtime "$EXT_DIR"
+model=$WB_MODEL
+echo "WebKit W13 model=$model" >&2
+if [ -n "$WB_WEBKIT_ISSUE" ]; then
+    echo "ERROR: $WB_WEBKIT_ISSUE" >&2
+    if [ -z "$WB_CHROMIUM_ISSUE" ]; then
+        say_eink "WebKit unavailable - try Chromium"
+    else
+        say_eink "WebKit - check last-run.log"
+    fi
+    exit 1
+fi
 
 if [ ! -d "$RUN_DIR" ]; then
     mkdir "$RUN_DIR" || fail "Cannot create private runtime directory"
@@ -87,25 +102,43 @@ fi
 cp "$EXT_DIR/loopback.sh" "$EXT_DIR/stop.sh" "$EXT_DIR/weread-proxy" "$RUN_DIR/"
 chmod 700 "$RUN_DIR/weread-proxy"
 unset WB_PROXY_DISPLAY WB_MTK_STEPS
-if [ "$TARGET_PATH" = / ] && [ -x /mnt/us/koreader/luajit ]; then
-    cp "$EXT_DIR/framebuffer.lua" "$EXT_DIR/screen.lua" "$EXT_DIR/turn.lua" "$RUN_DIR/"
-    export WB_PROXY_DISPLAY=1
-    if [ "$(devcap-get-feature -a swipeMode 2>/dev/null || :)" = 1 ]; then
-        export WB_MTK_STEPS=12
+cp "$EXT_DIR/webkit.lua" "$RUN_DIR/screen.lua"
+export WB_PROXY_DISPLAY=webkit WB_WEBKIT_MODEL="$model"
+# The independent GTK host has no Mesquite connectivity manager. Ask
+# Kindle to connect to a saved network only if wireless is already on.
+radio="$(lipc-get-prop -i com.lab126.cmd wirelessEnable 2>/dev/null || :)"
+active="$(lipc-get-prop -s com.lab126.cmd activeInterface 2>/dev/null || :)"
+case "$radio" in 0|1) ;; *) radio=unknown ;; esac
+case "$active" in wifi|wan|none) ;; *) active=unknown ;; esac
+echo "WebKit network: wireless=$radio interface=$active" >&2
+if [ "$radio" = 1 ] && [ "$active" != wifi ] && [ "$active" != wan ]; then
+    if lipc-set-prop -s com.lab126.cmd ensureConnection "" >/dev/null 2>&1; then
+        echo "WebKit network: requested connection" >&2
+    else
+        echo "WebKit network: connection request failed" >&2
     fi
-    echo "X11 helper enabled, swipeMode steps=${WB_MTK_STEPS:-0}" >&2
-else
-    echo "Using system layout and web page turns" >&2
 fi
 BIND_HOST="$(setup_bind_host)" || abort_start "Cannot configure loopback address"
 echo "Bind address ${BIND_HOST}:${PORT}" >&2
 
+unset WB_FONT_FAMILIES WB_FONT_CONFIG FONTCONFIG_FILE
+if [ -r "$EXT_DIR/kindle-fonts.sh" ]; then
+    . "$EXT_DIR/kindle-fonts.sh"
+    scan_start=
+    if [ "$model" = KPW1 ] && [ -r /proc/uptime ]; then
+        read -r scan_start idle </proc/uptime || scan_start=
+    fi
+    wb_prepare_fonts "$EXT_DIR" "$EXT_DIR"
+    if [ -n "$scan_start" ]; then
+        awk -v start="$scan_start" '{printf "WebKit font scan: elapsed_ms=%.0f\n", ($1-start)*1000}' /proc/uptime >&2 || :
+    fi
+fi
 FONTS_ARG=""
 if [ -d "$EXT_DIR/fonts" ]; then
     FONTS_ARG="$EXT_DIR/fonts"
 fi
 
-say_eink "WeRead Proxy: Starting on ${BIND_HOST}:${PORT}..."
+say_eink "${PRODUCT}: Starting on ${BIND_HOST}:${PORT}..."
 
 # Run from /tmp with a tight Go heap limit for memory-constrained Kindles.
 (
@@ -137,24 +170,11 @@ while :; do
 done
 echo "Proxy ready (pid=$PROXY_PID, tries=$TRIES)" >&2
 
-# Auto-stop background proxy if Kindle enters USB mass storage mode.
-if command -v lipc-wait-event >/dev/null 2>&1; then
-    (
-        cd /tmp
-        if lipc-wait-event com.lab126.powerd usbConfigured >/dev/null 2>&1; then
-            echo "USB configured, stopping local proxy" >>"$EXT_DIR/last-run.log" 2>/dev/null || :
-            # The watcher must not signal itself while stopping the proxy.
-            rm -f "$RUN_DIR/watch.pid"
-            WB_RUN_DIR="$RUN_DIR" WB_ALIAS_IP="$ALIAS_IP" WB_QUIET=1 /bin/sh "$RUN_DIR/stop.sh" || :
-        fi
-    ) </dev/null >/dev/null 2>&1 &
+# Suspend and USB are passive exits. Never switch the foreground to Home.
+if type lipc-wait-event >/dev/null 2>&1; then
+    WB_RUN_DIR="$RUN_DIR" WB_ALIAS_IP="$ALIAS_IP" WB_EXT_DIR="$EXT_DIR" WB_QUIET=1 \
+        /bin/sh "$RUN_DIR/stop.sh" watch "$PROXY_PID" </dev/null >/dev/null 2>&1 &
     echo $! >"$RUN_DIR/watch.pid"
 fi
 
-TARGET_URL="http://${BIND_HOST}:${PORT}${TARGET_PATH}"
-echo "Launching stock browser (page=$TARGET_PATH)" >&2
-if lipc-set-prop -s com.lab126.appmgrd start "app://com.lab126.browser#going?url=${TARGET_URL}" >/dev/null; then
-    echo "Browser launch requested (exit=0)" >&2
-else
-    abort_start "Browser launch failed (exit=$?)"
-fi
+echo "WebKit window ready" >&2

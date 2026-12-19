@@ -68,7 +68,7 @@ remove_rules() {
 
 case "$1" in
     remove) remove_rules; exit $? ;;
-    before|allow|after) ;;
+    before|allow|after|finish) ;;
     *) exit 1 ;;
 esac
 route="$(ip -4 route get "$alias_ip")" || exit 1

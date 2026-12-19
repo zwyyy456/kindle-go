@@ -17,6 +17,51 @@ import (
 	"time"
 )
 
+func TestBrowserHandoffLog(t *testing.T) {
+	var logs bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(old)
+	path := filepath.Join(t.TempDir(), "messages")
+	const denial = "I Mesquite:NetworkManager::requestStarted:cancel (unauthorized) local message: private\n"
+	const previous = "navigating to last visited URL\nset proxy-uri to [private]\n" + denial
+	if err := os.WriteFile(path, []byte(previous), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := previous + "navigating to provided URL private\nMime download rejected [application/octet-stream]: private\n"
+	data += strings.Repeat(" ", 64<<10) + previous
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logBrowserHandoff(path, before)
+	if !strings.Contains(logs.String(), "provided=true restored=false proxy_set=false mime_rejected=true octet_stream=true local_denied=false") || strings.Contains(logs.String(), "private") {
+		t.Fatal(logs.String())
+	}
+	logs.Reset()
+	if err := os.WriteFile(path, []byte(previous+denial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logBrowserHandoff(path, before)
+	if !strings.Contains(logs.String(), "local_denied=true") || strings.Contains(logs.String(), "private") {
+		t.Fatal(logs.String())
+	}
+	logs.Reset()
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logBrowserHandoff(path, before)
+	if logs.Len() > 0 {
+		t.Fatal("read unrelated entries after rotation")
+	}
+}
+
 func TestKUALControlSocket(t *testing.T) {
 	ctx := context.Background()
 	if err := probeControl(ctx, "127.0.0.1:0"); err != nil {

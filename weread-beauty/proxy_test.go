@@ -221,6 +221,9 @@ func TestAssets(t *testing.T) {
 			t.Fatal("WOFF was eagerly loaded")
 		}
 		req := request(k)
+		if legacyWebKitBuild && (strings.Contains(k, "%") || startupRoute(req) != "ink-font") {
+			t.Fatal("unexpected Mesquite font path")
+		}
 		req.Header.Set("Range", "bytes=4-9")
 		if w := serve(p, req); w.Code != 206 || w.Body.String() != "sample" {
 			t.Fatal("font range failed")
@@ -245,8 +248,8 @@ func TestAssets(t *testing.T) {
 		t.Fatal("font content should only be read on request", err)
 	}
 	p.assets = fonts
-	for k := range fonts.files {
-		if strings.Contains(k, "invalid.woff") && serve(p, request(k)).Code != 404 {
+	for k, a := range fonts.files {
+		if filepath.Base(a.fontPath) == "invalid.woff" && serve(p, request(k)).Code != 404 {
 			t.Fatal("invalid WOFF served")
 		}
 	}

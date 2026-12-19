@@ -1,27 +1,27 @@
 {
   "items": [
     {
-      "name": "WeRead 本机代理 (通用越狱版)",
+      "name": "WeRead Beauty · WebKit",
       "priority": 0,
       "items": [
         {
-          "name": "启动 / 重启微信读书",
+          "name": "启动全屏阅读",
           "priority": 1,
-          "action": "/bin/sh /mnt/us/extensions/weread-local-proxy/start.sh",
+          "action": "/bin/sh /mnt/us/extensions/weread-kpw1-webkit/start.sh webkit",
           "exitmenu": true,
           "refresh": false
         },
         {
-          "name": "打开字体对照页 (/fonts)",
+          "name": "转换本地字体",
           "priority": 2,
-          "action": "/bin/sh /mnt/us/extensions/weread-local-proxy/open-fonts.sh",
-          "exitmenu": true,
-          "refresh": false
+          "action": "/bin/sh /mnt/us/extensions/weread-kpw1-webkit/font-menu.sh all",
+          "refresh": false,
+          "exitmenu": true
         },
         {
-          "name": "关闭微信读书代理",
+          "name": "退出 WeRead Beauty",
           "priority": 3,
-          "action": "/bin/sh /mnt/us/extensions/weread-local-proxy/stop.sh",
+          "action": "/bin/sh /mnt/us/extensions/weread-kpw1-webkit/exit.sh webkit",
           "exitmenu": true,
           "refresh": false
         }

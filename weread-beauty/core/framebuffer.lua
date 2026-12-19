@@ -1,8 +1,6 @@
--- i.MX Paperwhites. Like KOReader's refresh_k51 / refresh_rex, submit
+-- i.MX Kindles. Like KOReader's refresh_k51 / refresh_rex, submit
 -- partial updates directly to the EPDC. The browser owns the pixels: never
 -- overwrite them. While LIGL is paused the panel still shows the old page.
-local ffi = require("ffi")
-local C = ffi.C
 local function driver()
     -- Only read the model prefix (KOReader frontend/device/kindle/device.lua).
     local f = assert(io.open("/proc/usid", "r"))
@@ -45,8 +43,10 @@ local function sweep(width, direction, steps, delay, elapsed, interrupted, activ
     return "complete"
 end
 
-local function open(width,height)
-    local kind = assert(driver(), "no supported i.MX Paperwhite")
+local function open(width,height,kind)
+    local ffi = require("ffi")
+    local C = ffi.C
+    kind = kind or assert(driver(), "unsupported i.MX Kindle")
     dofile("/mnt/us/koreader/ffi/linux_fb_h.lua")
     dofile("/mnt/us/koreader/ffi/mxcfb_kindle_h.lua")
     ffi.cdef[[
@@ -55,9 +55,17 @@ local function open(width,height)
         long pread(int, void *, unsigned long, long);
         int ioctl(int, unsigned long, void *);
     ]]
-    local rex = kind == "rex"
-    local cmd = rex and C.MXCFB_SEND_UPDATE_REX or C.MXCFB_SEND_UPDATE
-    local data = ffi.new(rex and "struct mxcfb_update_data_rex[1]" or "struct mxcfb_update_data[1]")
+    -- Zelda and Rex use different ioctl sizes despite identical region fields.
+    local cmd, layout
+    if kind == "zelda" then
+        cmd, layout = C.MXCFB_SEND_UPDATE_ZELDA, "struct mxcfb_update_data_zelda[1]"
+    elseif kind == "rex" then
+        cmd, layout = C.MXCFB_SEND_UPDATE_REX, "struct mxcfb_update_data_rex[1]"
+    else
+        assert(kind == "k51")
+        cmd, layout = C.MXCFB_SEND_UPDATE, "struct mxcfb_update_data[1]"
+    end
+    local data = ffi.new(layout)
     assert(ffi.sizeof(data) == bit.band(bit.rshift(cmd,16),0x3fff), "unexpected update ABI")
     local fix = ffi.new("struct fb_fix_screeninfo[1]")
     local var = ffi.new("struct fb_var_screeninfo[1]")
@@ -91,8 +99,8 @@ local function open(width,height)
         u.update_region.left,u.update_region.width,u.update_region.height = left,w,height
         u.update_mode,u.waveform_mode = C.UPDATE_MODE_PARTIAL,C.WAVEFORM_MODE_DU
         u.hist_bw_waveform_mode = C.WAVEFORM_MODE_DU
-        u.hist_gray_waveform_mode = rex and C.WAVEFORM_MODE_GC16 or C.WAVEFORM_MODE_GC16_FAST
-        u.temp = rex and C.TEMP_USE_AMBIENT or C.TEMP_USE_AUTO
+        u.hist_gray_waveform_mode = kind ~= "k51" and C.WAVEFORM_MODE_GC16 or C.WAVEFORM_MODE_GC16_FAST
+        u.temp = kind ~= "k51" and C.TEMP_USE_AMBIENT or C.TEMP_USE_AUTO
         u.flags = C.EPDC_FLAG_FORCE_MONOCHROME
         return C.ioctl(fd,cmd,data) == 0
     end
