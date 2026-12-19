@@ -11,7 +11,7 @@ function h:set_string_property(s,p,v)
     calls[#calls+1] = v
 end
 package.preload.libopenlipclua = function() return {open_no_name = function() return h end} end
-local r = dofile("fullscreen/turn.lua")()
+local r = dofile("../core/turn.lua")()
 assert(r.begin(29) and not r.begin(29) and calls[1]=="29:2:0:1300:20:0:0:0:0:0")
 assert(not r.release(30,4) and paused==1)
 assert(r.release(29,8) and calls[2]=="29:2:18:240:20:0:0:0:0:8" and calls[3]=="1:29:0")

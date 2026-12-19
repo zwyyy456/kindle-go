@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<meta charset="UTF-8">
+<div id="readerContent"><div id="readerContentRenderContainer">第一页</div></div>
+<div id="readerToolBar">
+  <button id="readerToolBar_nextPage">下一页</button>
+  <button id="readerToolBar_prevPage">上一页</button>
+</div>
+<script>
+const byId = id => document.getElementById(id);
+const turns = [];
+for (const name of ['next', 'prev']) {
+  byId('readerToolBar_' + name + 'Page').onclick = () => turns.push(name);
+}
+const wait = () => new Promise(resolve => setTimeout(resolve, 420));
+window.addEventListener('load', async () => {
+  await wait();
+  byId('wb-native-action').click();
+  wbOasisDisplay('page-up'); // settings block the keys
+  await wait();
+  window.__WB_KINDLE_BEAUTY__.closePanel();
+  wbOasisDisplay('page-down'); // animation disabled
+  await wait();
+  if (turns.join() !== 'prev') return;
+  if (window.wbTurn) {
+    byId('wb-native-action').click();
+    byId('wb-swipe-on').click();
+    window.__WB_KINDLE_BEAUTY__.closePanel();
+  }
+  wbOasisDisplay('page-up');
+  await wait();
+  wbOasisDisplay('page-down');
+  await wait();
+  if (turns.join() !== 'prev,next,prev') return;
+  byId('wb-native-action').click();
+  byId('wb-quit').click();
+});
+</script>

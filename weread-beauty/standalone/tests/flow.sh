@@ -25,6 +25,8 @@ int main(void) {
 }
 C
 cc -Wall -Wextra -Werror -Isrc "$d/window.c" -o "$d/window"
+cp tests/keys.html "$d/keys.html"
+cp tests/close.js "$d/close.js"
 cp tests/page.html "$d/reader/chapter.html"
 cat > "$d/shelf.html" <<'HTML'
 <!DOCTYPE html>
@@ -44,13 +46,16 @@ window.addEventListener('load', () => {
 });
 </script>
 HTML
-node bundle.js "$d/original.js" --x11-paint
+node bundle.js "$d/original.js"
 sed -e "s|location.assign('/wrwebsimplenjlogic/shelf')|location.assign('../shelf.html')|" \
     -e "s|location.origin !== 'https://weread.qq.com'|location.protocol !== 'file:'|" \
     -e "s|location.pathname|location.pathname.replace('$d', '/wrwebsimplenjlogic')|g" \
     "$d/original.js" > "$d/page.js"
 cc -std=gnu11 -Wall -Wextra -Werror src/pipe.c tests/activation.c -o "$d/shell"
-sed -e '/if (chroot(/d' -e '/if (setenv("LD_PRELOAD"/d' \
+cc -std=gnu11 -Wall -Wextra -Werror tests/activation.c -o "$d/direct"
+sed -e '/^static bool enter_framework(void) {/,/^}/c\
+static bool enter_framework(void) { return true; }
+' -e '/if (access(BRIDGE/d' -e '/if (chroot(/d' -e '/if (setenv("LD_PRELOAD"/d' \
     -e 's|argc < 2 .*return 2;|argc < 2) return 2;|' \
     -e "s|https://weread.qq.com/wrwebsimplenjlogic/|file://$d/|" \
     -e 's#SITE "shelf"#SITE "shelf.html"#' \
@@ -67,19 +72,71 @@ test ! -e activated || exit 127
 touch activated
 SCRIPT
 chmod +x lipc-set-prop
+export WB_FONT_FAMILIES='Arial
+A & B
+Local "Quoted"
+Bad";}body{color:red'
 export WB_MTK_STEPS=12
-timeout 20 ./check ./shell "$CHROME" --remote-debugging-pipe --headless --no-first-run \
-    --no-default-browser-check --user-data-dir="$d/profile" --window-size=618,824 about:blank 2>flow.log || { cat flow.log; exit 1; }
-cat flow.log
-grep -q 'Browser load accepted' flow.log
-grep -q 'Browser UI loop ready' flow.log
-grep -q 'Page viewport ' flow.log
-test "$(grep -c 'Shelf or login ready' flow.log)" = 2
-test "$(grep -c 'Layout button mounted' flow.log)" = 2
-# Layout, two direct taps, four armed taps (one without new content),
-# document change, direct tap, manual refresh and exit to Home.
-echo "Controller display requests: $(cat calls)"
+# A real desktop browser cannot exercise the unsupported-command branches.
+for close in page browser signal kill; do
+    WB_CHROMIUM_MODE=framework WB_CHROMIUM_PIPE=bridge WB_NO_WINDOW=1 \
+        timeout 8 ./check "$(command -v node)" close.js "$close" 2>close.log || { cat close.log; exit 1; }
+    grep -q 'Requesting Target.closeTarget' close.log
+    grep -q 'Session closed' close.log
+    case "$close" in
+        page) if grep -q 'Requesting Browser.close' close.log; then exit 1; fi ;;
+        *) grep -q 'Requesting Browser.close' close.log ;;
+    esac
+    case "$close" in
+        kill) grep -q 'Browser signal 9 at' close.log ;;
+        signal) grep -q 'Browser signal 15 at' close.log ;;
+        *) grep -q 'Browser exit 0 at' close.log ;;
+    esac
+    echo "PASS: $close shutdown"
+done
+# Exercise the same book under both activation protocols. The ARM test
+# separately checks the real process identity and dynamic loading.
+for WB_CHROMIUM_MODE in chroot framework; do
+    for WB_CHROMIUM_PIPE in bridge native; do
+        export WB_CHROMIUM_MODE WB_CHROMIUM_PIPE
+        rm -f registered activated calls
+        if [ "$WB_CHROMIUM_PIPE" = bridge ]; then app=./shell; else app=./direct; fi
+        profile="$WB_CHROMIUM_MODE-$WB_CHROMIUM_PIPE"
+        timeout 20 ./check "$app" "$CHROME" --remote-debugging-pipe --headless --no-first-run \
+            --no-default-browser-check --user-data-dir="$d/$profile" --window-size=618,824 about:blank \
+            2>flow.log || { cat flow.log; exit 1; }
+        grep -q 'Browser load accepted' flow.log
+        grep -q 'System browser pipe connected' flow.log
+        if [ "$WB_CHROMIUM_PIPE" = bridge ]; then
+            grep -q 'Browser UI loop ready' flow.log
+        elif grep -q 'Browser companion loaded' flow.log; then exit 1; fi
+        grep -q 'Page viewport ' flow.log
+        test "$(grep -c 'Shelf or login ready' flow.log)" = 2
+        test "$(grep -c 'Layout button mounted' flow.log)" = 2
+        # Layout, direct & armed taps, chapter change, refresh and exit.
+        test "$(cat calls)" = '?><bnbpbnbnc>fh'
+        grep -q 'Requesting Target.closeTarget' flow.log
+        grep -q 'Session closed' flow.log
+        echo "PASS: $profile activation, display commands and exit"
+    done
+done
+# These tests launch desktop Chrome directly, without the load barrier.
+export WB_CHROMIUM_MODE=chroot WB_CHROMIUM_PIPE=bridge
+WB_IMX=rex WB_MTK_STEPS=0 timeout 20 ./check "$CHROME" --remote-debugging-pipe --headless --no-first-run \
+    --no-default-browser-check --user-data-dir="$d/rex" --window-size=536,724 about:blank 2>rex.log || { cat rex.log; exit 1; }
+grep -q 'animation=rex' rex.log
 test "$(cat calls)" = '?><bnbpbnbnc>fh'
+mv reader/chapter.html original.html
+cp keys.html reader/chapter.html
+for driver in zelda off; do
+    WB_KO3=1 WB_IMX="$driver" WB_MTK_STEPS=0 timeout 12 ./check "$CHROME" --remote-debugging-pipe --headless \
+        --no-first-run --no-default-browser-check --user-data-dir="$d/keys-$driver" --window-size=632,840 \
+        about:blank 2>keys.log || { cat keys.log; exit 1; }
+    grep -q "wbOasisDisplay animation=$driver" keys.log
+    echo "KO3 $driver requests: $(cat calls)"
+    if [ "$driver" = zelda ]; then test "$(cat calls)" = '?bnbph'; else test "$(cat calls)" = '?h'; fi
+done
+mv original.html reader/chapter.html
 WB_NO_WINDOW=1 WB_MTK_STEPS=0 timeout 15 ./check "$CHROME" --remote-debugging-pipe --headless --no-first-run \
     --no-default-browser-check --user-data-dir="$d/other-profile" --window-size=618,824 \
     --no-startup-window 2>startup.log || { cat startup.log; exit 1; }

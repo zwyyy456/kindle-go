@@ -18,11 +18,13 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
+#include <grp.h>
+#include <pwd.h>
 #endif
 
 #define SITE "https://weread.qq.com/wrwebsimplenjlogic/"
 #define SHELF SITE "shelf"
-#define BROWSER "/usr/bin/chromium/bin/kindle_browser"
+#include "browser.h"
 #define FIELD cJSON_GetObjectItemCaseSensitive
 #define LIMIT (512 * 1024)
 
@@ -35,7 +37,7 @@ static pid_t window_pid;
 static int control = -1;
 static bool pipe_ready;
 static int64_t first_reply;
-static char session[80], main_frame[80];
+static char session[80], page_target[80], main_frame[80];
 static int context;
 static int64_t deadline, last_refresh;
 static int64_t retry_at;
@@ -44,6 +46,8 @@ static char shelf_loader[80];
 static volatile sig_atomic_t stopped;
 static bool failed, on_site, reading;
 static bool mtk;
+static const char *imx;
+static const char *display_binding = "wbDisplay";
 static bool window_enabled;
 static bool ready, exit_home;
 #define RUN "/tmp/weread-fullscreen"
@@ -93,13 +97,37 @@ static void page_metric(const char *payload) {
 
 static void stop(int sig) { (void)sig; stopped = 1; }
 
-static pid_t launch(char **argv) {
+// The direct launcher normally re-execs itself as framework via su. Change
+// identity only in the browser child so the controller keeps its X11 helper
+// and private pipe descriptors. Use the firmware's group database.
+static bool enter_framework(void) {
+#ifdef __linux__
+    struct passwd *pw = getpwnam("framework");
+    if (!pw || !pw->pw_uid || !pw->pw_gid || pw->pw_dir[0] != '/') return false;
+    if (initgroups(pw->pw_name, pw->pw_gid) || setgid(pw->pw_gid) || setuid(pw->pw_uid) ||
+        geteuid() != pw->pw_uid || getegid() != pw->pw_gid) return false;
+    if (chdir(pw->pw_dir) || setenv("HOME", pw->pw_dir, 1) ||
+        setenv("USER", pw->pw_name, 1) || setenv("LOGNAME", pw->pw_name, 1) ||
+        setenv("SHELL", pw->pw_shell, 1)) return false;
+    unsetenv("LD_PRELOAD");
+    return true;
+#else
+    return false;
+#endif
+}
+
+static pid_t launch(char **argv, bool framework, bool native_pipe) {
     int a[2], b[2];
     if (pipe(a) || pipe(b)) return -1;
     pid_t owner = getpid();
     pid_t child = fork();
     if (!child) {
+        if (framework && !enter_framework()) {
+            fprintf(stderr, "Cannot enter framework account\n");
+            _exit(126);
+        }
 #ifdef __linux__
+        // Changing UID/GID clears PDEATHSIG. Arm it after the final change.
         signal(SIGTERM, SIG_DFL);
         if (prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0) || getppid() != owner) _exit(126);
 #else
@@ -109,11 +137,19 @@ static pid_t launch(char **argv) {
         close(a[0]); close(a[1]); close(b[0]); close(b[1]);
         if (r < 0 || w < 0 || dup2(r, 3) < 0 || dup2(w, 4) < 0) _exit(126);
         close(r); close(w);
-        // Browser diagnostics can contain private URLs. The USB log only
-        // receives controller status, never browser stderr or page data.
+        // Open /dev/null before changing the filesystem root. Never log URLs.
         if (!freopen("/dev/null", "w", stderr)) _exit(126);
-        if (chroot("/chroot") || chdir("/")) _exit(126);
-        if (setenv("LD_PRELOAD", "/mnt/us/extensions/weread-standalone/pipe.so", 1)) _exit(126);
+        if (!framework) {
+            if (chroot("/chroot") || chdir("/")) _exit(126);
+        }
+        if (!native_pipe) {
+            if (access(BRIDGE, R_OK)) _exit(126);
+            if (setenv("LD_PRELOAD", BRIDGE, 1)) _exit(126);
+        }
+        const char *config = getenv("WB_FONT_CONFIG");
+        if (config && !access(config, R_OK)) setenv("FONTCONFIG_FILE", config, 1);
+        unsetenv("WB_FONT_FAMILIES");
+        unsetenv("WB_FONT_CONFIG");
         execv(argv[0], argv);
         _exit(127);
     }
@@ -122,9 +158,8 @@ static pid_t launch(char **argv) {
     return child;
 }
 
-// The 5.19.2 browser registers "load" before entering ContentMain and
-// waits for its instance ID before showing the widget. Send it only after
-// our own child has reported startup. appmgrd start can spawn another app.
+// Only activate the browser we just launched. A native pipe can answer
+// before the load barrier. appmgrd start could spawn another instance.
 static bool load_browser(void) {
     char instance[80];
     snprintf(instance, sizeof instance, "weread-%ld:app://com.lab126.browser", (long)getpid());
@@ -158,7 +193,7 @@ static bool load_browser(void) {
             stamp("Browser load accepted");
             return true;
         }
-        // The companion constructor runs before the LIPC service registers.
+        // Both entry paths can reach us before the LIPC service registers.
     }
     return false;
 }
@@ -174,6 +209,8 @@ static void start_window(void) {
         if (dup2(sockets[1], 3) < 0) _exit(126);
         if (sockets[1] != 3) close(sockets[1]);
         unsetenv("LD_LIBRARY_PATH");
+        if (mtk) setenv("WB_MTK_STEPS", "12", 1);
+        if (imx) setenv("WB_IMX", imx, 1);
         execl("./window", "window", (char *)NULL);
         _exit(127);
     }
@@ -243,13 +280,25 @@ static int send_command(const char *method, cJSON *params) {
 static bool load_script(const char *path, bool typesetting) {
     FILE *f = fopen(path, "rb");
     if (!f) return false;
-    char *js = malloc(256 * 1024 + 1);
+    // Only send the bounded list to the book context, encoded as data.
+    const char *families = typesetting ? getenv("WB_FONT_FAMILIES") : NULL;
+    char *quoted = NULL;
+    if (families && *families && strlen(families) <= 64 * 160) {
+        cJSON *names = cJSON_CreateString(families);
+        if (names) quoted = cJSON_PrintUnformatted(names);
+        cJSON_Delete(names);
+    }
+    size_t extra = quoted ? strlen(quoted) + 48 : 0;
+    char *js = malloc(extra + 256 * 1024 + 1);
+    size_t prefix = 0;
+    if (js && quoted) prefix = snprintf(js, extra, "window.__WB_FONT_FAMILIES__=%s;\n", quoted);
+    free(quoted);
     if (!js) { fclose(f); return false; }
-    size_t size = fread(js, 1, 256 * 1024, f);
-    bool ok = size && feof(f) && !ferror(f) && !memchr(js, 0, size);
+    size_t size = fread(js + prefix, 1, 256 * 1024, f);
+    bool ok = size && feof(f) && !ferror(f) && !memchr(js + prefix, 0, size);
     fclose(f);
     if (ok) {
-        js[size] = 0;
+        js[prefix + size] = 0;
         if (typesetting) {
             cJSON *args = param("expression", js);
             cJSON_AddNumberToObject(args, "contextId", context);
@@ -269,8 +318,8 @@ static bool setup(const char *id) {
     strcpy(session, id);
     send_command("Page.enable", NULL);
     send_command("Runtime.enable", NULL);
-    send_command("Runtime.addBinding", param("name", "wbDisplay"));
-    if (mtk) send_command("Runtime.addBinding", param("name", "wbTurn"));
+    send_command("Runtime.addBinding", param("name", display_binding));
+    if (mtk || imx) send_command("Runtime.addBinding", param("name", "wbTurn"));
     return load_script("page.js", false);
 }
 
@@ -279,7 +328,7 @@ static bool display(unsigned char action) {
     struct pollfd fd = {control, POLLIN, 0};
     unsigned char ok;
     int timeout = action == LAYOUT ? 1500 :
-                  (action == RESTORE || action == RESTORE_HOME) ? 750 : 250;
+                  action == RESTORE_HOME ? 1500 : action == RESTORE ? 750 : 250;
     if (write(control, &action, 1) == 1 && poll(&fd, 1, timeout) > 0 &&
         read(control, &ok, 1) == 1) {
         // The helper acknowledges a direction before checking the new pixels.
@@ -303,7 +352,7 @@ static void finish_turn(unsigned char action) {
     bool ok = display(action);
     if (!ok) fprintf(stderr, "Display signal unavailable\n");
     if (ok && !reported && action != CANCEL) {
-        fprintf(stderr, "MTK swipe accepted (after page change, 0.3.0)\n");
+        fprintf(stderr, "%s swipe accepted (after page change)\n", imx ? imx : "MTK");
         reported = true;
     }
 }
@@ -324,7 +373,7 @@ static void turn_message(const char *payload) {
         if (!display(!strcmp(payload, "touch-next") ? TOUCH_NEXT : TOUCH_PREV)) {
             fprintf(stderr, "Touch swipe unavailable\n");
         } else if (!reported) {
-            fprintf(stderr, "MTK swipe accepted (touch release, 0.2.0)\n");
+            fprintf(stderr, "%s swipe accepted (touch release)\n", imx ? imx : "MTK");
             reported = true;
         }
         return;
@@ -439,7 +488,10 @@ static bool handle(cJSON *msg) {
         cJSON *item;
         cJSON_ArrayForEach(item, FIELD(result, "targetInfos")) {
             if (strcmp(str(item, "type"), "page")) continue;
-            cJSON *args = param("targetId", str(item, "targetId"));
+            const char *id = str(item, "targetId");
+            if (!*id || strlen(id) >= sizeof page_target) return false;
+            strcpy(page_target, id);
+            cJSON *args = param("targetId", page_target);
             cJSON_AddBoolToObject(args, "flatten", true);
             attach = send_command("Target.attachToTarget", args);
             fprintf(stderr, "Attaching to browser page\n");
@@ -547,11 +599,11 @@ static bool handle(cJSON *msg) {
     if (context && !strcmp(method, "Runtime.bindingCalled") &&
         number(params, "executionContextId") == context) {
         const char *action = str(params, "payload");
-        if (mtk && reading && !deadline && !strcmp(str(params, "name"), "wbTurn")) {
+        if ((mtk || imx) && reading && !deadline && !strcmp(str(params, "name"), "wbTurn")) {
             turn_message(action);
             return true;
         }
-        if (strcmp(str(params, "name"), "wbDisplay")) return true;
+        if (strcmp(str(params, "name"), display_binding)) return true;
         if (correcting) return true;
         if (reading && !strcmp(action, "load-beauty") && context != beauty_context) {
             if (!load_script("beauty.js", true)) fprintf(stderr, "Typesetting script unavailable\n");
@@ -606,7 +658,12 @@ static bool handle(cJSON *msg) {
     return true;
 }
 
-static bool run(void) {
+static bool run(bool native_pipe) {
+    // The native pipe has no companion to emit WeRead.loaded.
+    if (native_pipe && !load_browser()) {
+        fprintf(stderr, "Native browser load unavailable\n");
+        return false;
+    }
     char *buf = malloc(LIMIT);
     if (!buf) return false;
     size_t used = 0;
@@ -616,8 +673,8 @@ static bool run(void) {
     while (!stopped) {
         reap_window(false);
 #ifdef __linux__
-        if (ready && !access(RUN "/reopen", F_OK)) {
-            stamp("New KUAL session requested");
+        if (!access(RUN "/reopen", F_OK)) {
+            stamp("KUAL requested reader shutdown");
             stopped = 1;
             break;
         }
@@ -661,7 +718,14 @@ static bool run(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2 || strcmp(argv[1], BROWSER)) return 2;
+    const char *mode = getenv("WB_CHROMIUM_MODE"), *channel = getenv("WB_CHROMIUM_PIPE");
+    if (!mode || !channel) return 2;
+    bool framework = !strcmp(mode, "framework"), native_pipe = !strcmp(channel, "native");
+    if ((!framework && strcmp(mode, "chroot")) || (!native_pipe && strcmp(channel, "bridge"))) return 2;
+    if (argc < 2 || (strcmp(argv[1], BROWSER) && !(framework && !strcmp(argv[1], FLAT_BROWSER)))) return 2;
+    unsetenv("WB_CHROMIUM_MODE");
+    unsetenv("WB_CHROMIUM_PIPE");
+    unsetenv("WB_CHROMIUM_PATH");
     for (int i = 2; i < argc; i++) {
         unsigned w, h;
         char extra;
@@ -675,7 +739,15 @@ int main(int argc, char **argv) {
     const char *steps = getenv("WB_MTK_STEPS");
     mtk = window_enabled && steps && !strcmp(steps, "12");
     unsetenv("WB_MTK_STEPS");
-    fprintf(stderr, "%s\n", mtk ? "MTK swipe supported (12-step default)" : "MTK swipe unavailable");
+    const char *board = getenv("WB_IMX");
+    if (window_enabled && !mtk && board) {
+        if (!strcmp(board, "rex")) imx = "rex";
+        if (!strcmp(board, "zelda")) imx = "zelda";
+    }
+    unsetenv("WB_IMX");
+    if (getenv("WB_KO3")) display_binding = "wbOasisDisplay";
+    unsetenv("WB_KO3");
+    fprintf(stderr, "Display binding=%s animation=%s\n", display_binding, mtk ? "WIPE" : imx ? imx : "off");
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGHUP, stop);
 #ifdef __linux__
@@ -683,10 +755,10 @@ int main(int argc, char **argv) {
     if (launcher == 1 || prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0) || getppid() != launcher) return 1;
 #endif
     int64_t started = now_ms();
-    pid_t child = launch(argv + 1);
+    pid_t child = launch(argv + 1, framework, native_pipe);
     if (child <= 0) return 1;
     fprintf(stderr, "Plugin browser started pid=%ld\n", (long)child);
-    bool ok = run();
+    bool ok = run(native_pipe);
     finish_turn(CANCEL);
     // USB export can detach /mnt/us during the browser's close grace
     // period. Let the resident X client undo fullscreen while still alive.
@@ -696,10 +768,13 @@ int main(int argc, char **argv) {
               "Kindle UI restored" : "Launcher recovery required");
     }
     reap_window(true);
-    if (pipe_ready && !failed) {
-        *session = 0;
-        stamp("Requesting Browser.close");
-        send_command("Browser.close", NULL);
+    bool closing_page = pipe_ready && !failed && *session && *page_target;
+    // Both close methods belong to the browser connection. Use only
+    // the target we attached to, even after a navigation or reload.
+    *session = 0;
+    if (closing_page) {
+        stamp("Requesting Target.closeTarget");
+        send_command("Target.closeTarget", param("targetId", page_target));
     }
     // Leave the reply pipe open while Chromium shuts down and flushes its
     // profile. Only signal our unreaped child if it misses the deadline.
@@ -725,6 +800,12 @@ int main(int argc, char **argv) {
                         WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status),
                         (long long)(now_ms() - started), i > 30 ? " (controller cleanup)" : "");
             break;
+        }
+        // Some shells leave the browser alive after the last page closes.
+        // Share the existing grace period before TERM with the fallback.
+        if (i == (closing_page ? 15 : 0) && pipe_ready && !failed) {
+            stamp("Requesting Browser.close");
+            send_command("Browser.close", NULL);
         }
         if (i == 30) {
             stamp("Browser still running, sending TERM");

@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = fs.readFileSync('src/reader.js', 'utf8');
+const source = fs.readFileSync('../core/kindle-reader.js', 'utf8') + fs.readFileSync('src/reader.js', 'utf8');
 
 async function check(book, early) {
   const messages = [];

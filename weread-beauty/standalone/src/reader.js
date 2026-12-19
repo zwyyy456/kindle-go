@@ -3,7 +3,8 @@
   if (window !== top || location.origin !== 'https://weread.qq.com' ||
       !location.pathname.startsWith('/wrwebsimplenjlogic/')) return;
 
-  const notify = window.wbDisplay;
+  const oasis = typeof window.wbOasisDisplay === 'function';
+  const notify = oasis ? window.wbOasisDisplay : window.wbDisplay;
   // Capture the viewport seen by the document before the site's scripts run.
   notify('initial:' + innerWidth + 'x' + innerHeight);
   const reader = /^\/wrwebsimplenjlogic\/reader(\/|$)/.test(location.pathname);
@@ -16,15 +17,9 @@
     };
     notify('load-beauty');
   });
-  const key = 'wb_paperwhite_swipe_v1';
-  const timingKey = 'wb_paperwhite_swipe_timing_v1';
   const signal = window.wbTurn;
-  const checkPaintOnDevice = /* X11_PAINT */ false;
-  let swipe = false, timing = 'touch', start, pending, serial = 0;
-  try {
-    swipe = typeof signal === 'function' && localStorage.getItem(key) === 'on';
-    if (localStorage.getItem(timingKey) === 'paint') timing = 'paint';
-  } catch (_) {}
+  let start, pending, serial = 0;
+  const device = kindleSwipe(window, typeof signal === 'function', false, cancel);
   const exit = () => notify('exit');
   const shelf = () => location.assign('/wrwebsimplenjlogic/shelf');
   const layer = () => document.getElementById('readerContentRenderContainer');
@@ -104,7 +99,6 @@
     if (pending !== turn) return;
     pending = null;
     clearTimeout(turn.timeout);
-    if (turn.observer) turn.observer.disconnect();
     signal(action + ':' + turn.id);
   }
   function cancel() {
@@ -124,50 +118,17 @@
       cancel();
       return;
     }
-    if (ok && checkPaintOnDevice) {
-      // The X11 helper already has the old frame and is holding the panel.
-      // WeRead may update the current DOM layer in place. Hand off the
-      // direction immediately and let the helper verify the new pixels.
-      try { turn.target.dispatchEvent(turn.click); }
-      finally { finish(turn, document.hidden ? 'cancel' : turn.direction); }
-      return;
-    }
-    if (ok) {
-      turn.timeout = setTimeout(cancel, 350);
-      turn.observer = new MutationObserver(() => {
-        const next = layer();
-        if (!next || next === turn.before) return;
-        turn.observer.disconnect();
-        // Allow glyph conversion, layout and a browser paint before releasing LIGL.
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          const valid = swipe && !document.hidden && layer() === next && next.hasChildNodes();
-          finish(turn, valid ? turn.direction : 'cancel');
-        }));
-      });
-      turn.observer.observe(turn.before.parentNode, {childList: true});
-    } else cancel();
-    turn.target.dispatchEvent(turn.click);
+    // The helper already has the old pixels. WeRead can update a DOM
+    // layer in place, so the helper also verifies the resulting frame.
+    try { turn.target.dispatchEvent(turn.click); }
+    finally { finish(turn, ok && !document.hidden ? turn.direction : 'cancel'); }
   }
 
-  window.__WB_PAPERWHITE__ = {
-    supported: typeof signal === 'function',
-    enabled: () => swipe,
-    timing: () => timing,
-    setTiming(value) {
-      if (value === timing || (value !== 'touch' && value !== 'paint')) return;
-      cancel();
-      timing = value;
-      try { localStorage.setItem(timingKey, timing); } catch (_) {}
-    },
+  window.__WB_PAPERWHITE__ = Object.assign(device, {
     armed,
-    toggle() {
-      cancel();
-      swipe = !swipe;
-      try { localStorage.setItem(key, swipe ? 'on' : 'off'); } catch (_) {}
-    },
     refresh() { cancel(); requestAnimationFrame(() => requestAnimationFrame(() => notify('full'))); },
     shelf, exit
-  };
+  });
 
   const arrowButton = el => el.closest('#readerToolBar_nextPage,#readerToolBar_prevPage');
   function directionFor(arrow, x, dx) {
@@ -179,7 +140,7 @@
   // 0.2.0 arms the next draw at touchend. Leave the original click intact.
   function touchStart(e) {
     start = null;
-    if (document.getElementById('wb-navigation') || timing !== 'touch' || !swipe || !e.isTrusted || e.touches.length !== 1 ||
+    if (document.getElementById('wb-navigation') || device.timing() !== 'touch' || !device.enabled() || !e.isTrusted || e.touches.length !== 1 ||
         document.hidden || !layer() || !e.target.closest) return;
     if (!arrowButton(e.target) && e.target.closest('#wb-root,#readerToolBar,#wb-native-action,button,a,input,select,textarea')) return;
     const touch = e.touches[0];
@@ -188,7 +149,7 @@
   function touchEnd(e) {
     const from = start;
     start = null;
-    if (!from || timing !== 'touch' || !swipe || !e.isTrusted || document.hidden ||
+    if (!from || device.timing() !== 'touch' || !device.enabled() || !e.isTrusted || document.hidden ||
         e.touches.length || performance.now() - from.at > 650) return;
     const dx = e.changedTouches[0].clientX - from.x;
     const dy = e.changedTouches[0].clientY - from.y;
@@ -197,14 +158,31 @@
     if (direction) signal('touch-' + direction);
   }
 
+  function queueClick(target, before, direction, click) {
+    serial = serial % 99999999 + 1;
+    const id = serial;
+    pending = { id, target, before, direction, click, timeout: setTimeout(() => armed(id, false), 280) };
+    signal('begin:' + id);
+  }
+
   function listen() {
+    if (oasis) {
+      // A key has no touchend. Capture the old page before dispatching the
+      // site's button, even when touch animation is set to "on release".
+      kindlePageKeys(window, 'KO3', () => true, (button, next) => {
+        if (pending) armed(pending.id, false);
+        if (!device.enabled()) return button.click();
+        queueClick(button, layer(), next ? 'next' : 'prev',
+          new MouseEvent('click', {bubbles: true, cancelable: true, view: window}));
+      });
+    }
     window.addEventListener('pagehide', cancel);
     document.addEventListener('visibilitychange', cancel);
     document.addEventListener('touchstart', touchStart, true);
     document.addEventListener('touchcancel', () => { start = null; }, true);
     document.addEventListener('touchend', touchEnd, true);
     window.addEventListener('click', e => {
-      if (timing !== 'paint' || !e.isTrusted || !swipe || e.button !== 0 || document.hidden) return;
+      if (device.timing() !== 'paint' || !e.isTrusted || !device.enabled() || e.button !== 0 || document.hidden) return;
       if (pending) {
         if (!pending.sent) armed(pending.id, false);
         else cancel();
@@ -225,84 +203,12 @@
       });
       e.preventDefault();
       e.stopImmediatePropagation();
-      serial = serial % 99999999 + 1;
-      const id = serial;
-      pending = { id, target, before, direction, click, timeout: setTimeout(() => armed(id, false), 280) };
-      signal('begin:' + id);
+      queueClick(target, before, direction, click);
     }, true);
-  }
-
-  function navigation() {
-    // Leave the full viewport to WeRead. Holding the corner only opens
-    // the menu, never exits a book or changes pages.
-    let timer, point, menu, outside;
-    function cancelHold() {
-      clearTimeout(timer);
-      point = null;
-    }
-    function dismiss() {
-      menu.remove();
-      menu = null;
-    }
-    function show() {
-      cancelHold();
-      cancel();
-      menu = document.createElement('div');
-      menu.id = 'wb-navigation';
-      menu.setAttribute('role', 'dialog');
-      menu.setAttribute('aria-label', '阅读导航');
-      menu.style.cssText = 'position:fixed;bottom:0;left:0;right:0;display:flex;padding:12px;background:white;border-top:2px solid black;z-index:2147483647';
-      function button(text, action) {
-        const el = document.createElement('button');
-        el.style.cssText = 'flex:1;margin:4px;padding:12px 0;font:bold 18px sans-serif;border:1px solid black;background:white;color:black';
-        el.textContent = text;
-        el.onclick = action;
-        menu.appendChild(el);
-      }
-      button('收起', dismiss);
-      if (reader) button('回书架', shelf);
-      button('退出到 Kindle', exit);
-      document.body.appendChild(menu);
-    }
-    window.addEventListener('touchstart', e => {
-      cancelHold();
-      outside = menu && !menu.contains(e.target);
-      if (outside) e.stopImmediatePropagation();
-      if (menu || !e.isTrusted || e.touches.length !== 1) return;
-      const t = e.touches[0];
-      if (t.clientX >= 50 || t.clientY >= 50) return;
-      point = t;
-      timer = setTimeout(show, 1200);
-    }, true);
-    window.addEventListener('touchmove', e => {
-      const t = e.touches[0];
-      if (!t || (point && Math.hypot(t.clientX - point.clientX, t.clientY - point.clientY) > 10)) cancelHold();
-    }, true);
-    window.addEventListener('touchend', e => {
-      cancelHold();
-      if (menu && !menu.contains(e.target)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (outside) dismiss();
-      }
-    }, { capture: true, passive: false });
-    window.addEventListener('contextmenu', e => {
-      if (point || menu) e.preventDefault();
-    }, true);
-    window.addEventListener('click', e => {
-      if (!menu) return;
-      if (!menu.contains(e.target)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        dismiss();
-      }
-    }, true);
-    window.addEventListener('touchcancel', cancelHold, true);
-    document.addEventListener('visibilitychange', cancelHold);
   }
 
   async function onDocumentReady() {
-    navigation();
+    kindleNavigation(window, device, reader, cancel);
     const viewport = () => notify('viewport:' + innerWidth + 'x' + innerHeight);
     viewport();
     window.addEventListener('resize', viewport);

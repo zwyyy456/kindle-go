@@ -25,7 +25,18 @@ window.addEventListener('load', async () => {
     if (!bar.querySelector('#wb-native-action') || document.querySelectorAll('#wb-native-action').length !== 1) return;
   }
   panel();
-  if (!byId('wb-inkMargin-inc')) return;
+  if (!byId('wb-inkMargin-inc') || !byId('wb-font-picker')) return;
+  byId('wb-font-picker').click();
+  if (document.querySelectorAll('.wb-ink-font-item').length !== 4) return;
+  byId('wb-font-next').click();
+  const names = [...document.querySelectorAll('.wb-ink-font-name')].map(el => el.firstChild.textContent);
+  if (names.join() !== 'Arial,A & B') return;
+  byId('wb-ink-3').click();
+  if (!byId('wb-reader-style').textContent.includes('Arial')) return;
+  byId('wb-font-back').click();
+  window.__WB_KINDLE_BEAUTY__.closePanel();
+  if (byId('wb-reader-style').textContent.includes('Arial')) return;
+  panel();
   if (typeof window.wbTurn !== 'function') {
     if (!byId('wb-swipe-off') && !byId('wb-swipe-on') && !byId('wb-swipe-touch') && !byId('wb-swipe-paint')) byId('wb-quit').click();
     return;

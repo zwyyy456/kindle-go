@@ -1,10 +1,31 @@
 {
   "items": [
     {
-      "name": "weread-web-optimize",
-      "action": "/bin/sh /mnt/us/extensions/weread-standalone/fullscreen/start.sh",
-      "exitmenu": true,
-      "refresh": false
+      "name": "WeRead Beauty · Chromium",
+      "priority": 0,
+      "items": [
+        {
+          "name": "启动全屏阅读",
+          "action": "/bin/sh /mnt/us/extensions/weread-standalone/fullscreen/start.sh",
+          "exitmenu": true,
+          "refresh": false,
+          "priority": 1
+        },
+        {
+          "name": "转换本地字体",
+          "priority": 2,
+          "action": "/bin/sh /mnt/us/extensions/weread-standalone/font-menu.sh all",
+          "refresh": false,
+          "exitmenu": true
+        },
+        {
+          "name": "退出 WeRead Beauty",
+          "priority": 3,
+          "action": "/bin/sh /mnt/us/extensions/weread-standalone/exit.sh chromium",
+          "exitmenu": true,
+          "refresh": false
+        }
+      ]
     }
   ]
 }

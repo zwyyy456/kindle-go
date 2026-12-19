@@ -4,10 +4,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const core = read('../core/weread-beauty-core.js');
-let bridge = read('src/reader.js');
-if (process.argv[3] === '--x11-paint') {
-  bridge = bridge.replace('/* X11_PAINT */ false', 'true');
-}
+const bridge = '(function () {\n' + read('../core/kindle-reader.js') + read('src/reader.js') + '\n})();';
 const tableFile = '../fonts/ink/fzys-v1.table';
 const table = fs.existsSync(path.join(__dirname, tableFile)) ? read(tableFile) : '';
 if (!table) console.warn('No glyph table, using WeRead fonts only');

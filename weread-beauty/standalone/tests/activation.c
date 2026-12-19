@@ -1,5 +1,4 @@
-// Model the firmware's load barrier. Only the desktop test browser accepts
-// the command-line switch, in place of the Kindle's shared library API.
+// Model both firmware load barriers. Only the chroot build links pipe.c.
 #include <assert.h>
 #include <unistd.h>
 
@@ -20,10 +19,11 @@ void start_pipe(void) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc >= 3 && idle);
+    assert(argc >= 3);
     browser = argv + 1;
     for (int i = 0; i < 300 && access("activated", F_OK); ++i) usleep(10000);
     assert(!access("activated", F_OK));
-    idle(NULL);
+    if (idle) idle(NULL);
+    else start_pipe();
     return 1;
 }

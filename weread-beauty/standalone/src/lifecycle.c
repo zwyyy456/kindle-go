@@ -11,12 +11,21 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define BROWSER "/usr/bin/chromium/bin/kindle_browser"
-#define STOCK "/chroot" BROWSER
+#include "browser.h"
 #define LOCK "/tmp/weread-fullscreen.lock"
 #define RUN "/tmp/weread-fullscreen"
 
-static int claim(void) {
+// Stop has no startup side effects. Request the same orderly shutdown as
+// re-entry, then wait for the launcher's cleanup before inspecting leftovers.
+static int stop_owned(bool active);
+static bool safe_session(void) {
+    struct stat st;
+    if (lstat(RUN, &st)) return errno == ENOENT;
+    return S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0022);
+}
+
+static int claim(bool stopping) {
+    bool active = false;
     // The shell owns fd 9 until restoration is complete. Never unlink the
     // lock inode: a second launcher might already have opened it.
     int fd = open(LOCK, O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
@@ -28,14 +37,18 @@ static int claim(void) {
             return 1;
         }
         if (!i) fprintf(stderr, "Waiting for previous launcher\n");
-        // A second KUAL invocation after readiness asks the living reader
-        // to finish normally. Never interrupt a double tap during startup.
-        if (!i && !access(RUN "/ready", F_OK)) {
+        // Explicit stop also works before readiness. A second launch must
+        // never interrupt a double tap during startup.
+        active = true;
+        if (!safe_session()) return 1;
+        if (stopping || (!i && !access(RUN "/ready", F_OK))) {
             int request = open(RUN "/reopen", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
             if (request >= 0) close(request);
         }
         usleep(100000);
     }
+    if (!safe_session()) return 1;
+    if (stopping) return stop_owned(active);
     execl("/bin/sh", "sh", "./start.sh", "locked", (char *)NULL);
     return 1;
 }
@@ -103,30 +116,40 @@ static bool companion(int pid) {
 enum kind { NONE, OWNED, NATIVE, UNKNOWN, READER };
 static enum kind classify(struct process *p) {
     if (controller(p->pid)) return identity(p) ? READER : NONE;
-    if (!executable(p->pid, STOCK) || !identity(p)) return NONE;
-    if (companion(p->pid)) return OWNED;
+    if (!executable(p->pid, STOCK) && !executable(p->pid, BROWSER) &&
+        !executable(p->pid, FLAT_BROWSER)) return NONE;
+    if (!identity(p)) return NONE;
     FILE *f = proc(p->pid, "cmdline");
     if (!f) return UNKNOWN;
     char args[8192];
     size_t size = fread(args, 1, sizeof args, f);
     fclose(f);
     if (!size || size == sizeof args || args[size-1]) return UNKNOWN;
-    bool toolbar = false, offset = false;
+    bool toolbar = false, offset = false, pipe_arg = false;
     for (const char *s = args; s < args+size; s += strlen(s)+1) {
+        // A sandboxed browser also launches renderers and zygotes from
+        // this executable. Only the top-level process owns the profile.
+        if (!strncmp(s, "--type=", 7)) return NONE;
+        if (!strcmp(s, "--remote-debugging-pipe")) pipe_arg = true;
         if (!strcmp(s, "--content-shell-hide-toolbar")) toolbar = true;
         int y;
         char extra;
         if (sscanf(s, "--content-shell-host-window-cord=0,%d%c", &y, &extra) == 1 && y > 0)
             offset = true;
     }
+    // A forked worker can inherit a mapping. Only inspect the bridge
+    // after excluding every --type= child of the multiprocess browser.
+    if (companion(p->pid)) return OWNED;
+    // A pipe flag alone is never proof of ownership. The direct browser
+    // dies with its controller, so no detached process needs to be adopted.
+    if (pipe_arg) return controller(p->parent) ? OWNED : UNKNOWN;
     return toolbar && offset ? NATIVE : UNKNOWN;
 }
 
-static int probe(void) {
+static int find_process(bool owned_only, struct process *match) {
     DIR *d = opendir("/proc");
-    if (!d) return 1;
+    if (!d) return -1;
     struct dirent *ent;
-    struct process match = {0};
     enum kind kind = NONE;
     while ((ent = readdir(d))) {
         char *end;
@@ -134,13 +157,20 @@ static int probe(void) {
         if (*end || n <= 1 || n == getpid()) continue;
         struct process p = {.pid = (int)n};
         enum kind k = classify(&p);
-        if (k == NONE) continue;
+        if (k == NONE || (owned_only && k != READER && k != OWNED)) continue;
         if (k == READER && kind != NONE) continue;
         if (k != READER && kind != NONE && kind != READER) { kind = UNKNOWN; break; }
-        match = p;
+        *match = p;
         kind = k;
     }
     closedir(d);
+    return kind;
+}
+
+static int probe(void) {
+    struct process match = {0};
+    int kind = find_process(false, &match);
+    if (kind < 0) return 1;
     const char *names[] = {"clear", "plugin", "system", "unknown", "controller"};
     printf("%s %d %llu\n", names[kind], match.pid, match.born);
     return 0;
@@ -184,8 +214,26 @@ static int recover(struct process p) {
     return gone(p, 20) ? 0 : 1;
 }
 
+static int stop_owned(bool active) {
+    // Never enter prepare_browser: only the launch path may request that
+    // appmgrd unload a background system browser.
+    for (int attempt = 0; attempt < 4; attempt++) {
+        struct process p = {0};
+        int kind = find_process(true, &p);
+        if (kind == NONE) {
+            if (access(RUN, F_OK)) return errno == ENOENT ? (active ? 0 : 3) : 1;
+            execl("/bin/sh", "sh", "./start.sh", "locked", "restore", (char *)NULL);
+            return 1;
+        }
+        if ((kind != OWNED && kind != READER) || recover(p)) return 1;
+        active = true;
+    }
+    return 1;
+}
+
 int main(int argc, char **argv) {
-    if (argc == 1) return claim();
+    if (argc == 1) return claim(false);
+    if (argc == 2 && !strcmp(argv[1], "stop")) return claim(true);
     if (argc == 2 && !strcmp(argv[1], "probe")) return probe();
     struct process p = {0};
     char extra;

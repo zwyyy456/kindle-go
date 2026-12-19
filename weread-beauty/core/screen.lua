@@ -27,6 +27,7 @@ XID XInternAtom(Display *, const char *, int);
 int XGetWindowProperty(Display *, XID, XID, long, long, int, XID, XID *, int *,
     unsigned long *, unsigned long *, unsigned char **);
 int XFree(void *);
+int XChangeProperty(Display *, XID, XID, XID, int, int, const char *, int);
 int XMapWindow(Display *, XID);
 int XMoveResizeWindow(Display *, XID, int, int, unsigned int, unsigned int);
 int XUnmapWindow(Display *, XID);
@@ -58,6 +59,8 @@ local run = proxy and assert(os.getenv("WB_RUN_DIR")) or "/tmp/weread-fullscreen
 local journal = run .. "/bars"
 local pillow = run .. "/pillow"
 local geometry = run .. "/geometry"
+local chrome = run .. "/chrome"
+local mesquite = mode == "proxy" and arg[2] == "mesquite"
 local function timestamp(label)
     local file = assert(io.open("/proc/uptime","r"))
     log("Time %.2f %s", file:read("*n"), label)
@@ -89,7 +92,7 @@ local function title(win, atom)
     local s = ""
     if rc == 0 and bits[0] == 8 and left[0] == 0 then s = ffi.string(buf[0], n[0]):gsub("%z+$", "") end
     x.XFree(buf[0])
-    return s
+    return s, actual[0]
 end
 local function field(s, key)
     return ("_" .. s):match("_" .. key .. ":([^_]+)")
@@ -146,7 +149,7 @@ local function scan(verbose)
         end
     end
     if verbose then log("Focus %d candidates %d", tonumber(focus[0]), #bars) end
-    return app, bars
+    return app, bars, tonumber(focus[0])
 end
 local hidden, attempts, browser = {}, 0, nil
 local function request(command)
@@ -158,9 +161,10 @@ end
 -- before discarding the journal. Never map an XID reused by another app.
 local function restore(home)
     local status, needsTitle, ok = nil, false, true
-    if mode == "restore" or next(hidden) or proxy then
+    local barsToMap = {}
+    if mode == "restore" or next(hidden) or (proxy and not home) then
         local f = io.open(journal, "r")
-        if proxy and not next(hidden) and not f then return true end
+        if proxy and not next(hidden) and not f and not home then return true end
         if not f then log("Cannot read bar journal"); return false end
         for line in f:lines() do
             local id, expected = line:match("^(%d+) (%a+)$")
@@ -173,17 +177,22 @@ local function restore(home)
                 local a = attributes(id)
                 if a and classify(id) == expected then
                     if expected == "title" then status = id end
-                    if a.map_state == 0 then x.XMapWindow(d, id) end
-                    x.XSync(d,0)
-                    local now = attributes(id)
-                    log("Restore %s %d map=%d", expected, id, now and now.map_state or -1)
-                    if expected ~= "title" and now and now.map_state ~= 2 then ok = false end
+                    if a.map_state == 0 then barsToMap[#barsToMap+1] = {id=id, kind=expected} end
                 else
                     log("Bar no longer present or replaced")
                 end
             end
         end
         f:close()
+        -- Queue all maps before the first round trip. Syncing each bar
+        -- separately exposes intermediate browser and Home layouts.
+        for _,bar in ipairs(barsToMap) do x.XMapWindow(d,bar.id) end
+        if #barsToMap > 0 then x.XSync(d,0) end
+        for _,bar in ipairs(barsToMap) do
+            local a = attributes(bar.id)
+            log("Restore %s %d map=%d",bar.kind,bar.id,a and a.map_state or -1)
+            if bar.kind ~= "title" and a and a.map_state ~= 2 then ok = false end
+        end
     end
     if home and not request("com.lab126.appmgrd start app://com.lab126.booklet.home") then return false end
     if needsTitle then
@@ -209,8 +218,71 @@ local function restore(home)
 end
 
 -- USB export can make the on-disk helper unavailable. Restore while resident.
+-- On 5.6.1.1 Awesome sizes the browser from its persistent chrome (PC)
+-- field. Unmapping Pillow windows does not change this reserved space.
+-- Keep only the original PC fields, never titles, URLs or page content.
+local function browserName(s)
+    return field(s,"N") == "application" and field(s,"ID") == "com.lab126.browser"
+end
+local function setChrome(id, atom, typ, s)
+    x.XChangeProperty(d,id,atom,typ,8,0,s,#s)
+end
+local function fitMesquite(id)
+    local edits = {}
+    for i,atom in ipairs(names) do
+        local s,typ = title(id,atom)
+        if browserName(s) then
+            local pc = field(s,"PC")
+            if pc and pc ~= "T" and pc ~= "TS" and pc ~= "N" then return false end
+            if pc ~= "N" then
+                local nextName = pc and s:gsub("_PC:"..pc,"_PC:N",1) or s.."_PC:N"
+                edits[#edits+1] = {index=i, typ=typ, name=nextName, pc=pc or "-"}
+            end
+        end
+    end
+    if #edits > 0 then
+        local f = assert(io.open(chrome,"w"))
+        for _,e in ipairs(edits) do assert(f:write(id," ",e.index," ",e.pc,"\n")) end
+        assert(f:close())
+        for _,e in ipairs(edits) do setChrome(id,names[e.index],e.typ,e.name) end
+        x.XSync(d,0)
+    end
+    for i=1,15 do
+        local a = attributes(id)
+        if not a or a.map_state ~= 2 or classify(id) ~= "browser" then return false end
+        if a.x == 0 and a.y == 0 and a.width == width and a.height == height then
+            timestamp("Proxy fullscreen confirmed")
+            return true
+        end
+        ffi.C.usleep(30000)
+    end
+    scan(true)
+    return false
+end
+local function restoreChrome()
+    local f = io.open(chrome,"r")
+    if not f then return true end
+    local ok = true
+    for line in f:lines() do
+        local id,idx,pc = line:match("^(%d+) ([12]) ([TS%-]+)$")
+        if not id or (pc ~= "-" and pc ~= "TS" and pc ~= "T") then ok=false; break end
+        id = tonumber(id)
+        local atom = names[tonumber(idx)]
+        local s,typ = title(id,atom)
+        if browserName(s) and field(s,"PC") == "N" then
+            setChrome(id,atom,typ,(s:gsub("_PC:N",pc == "-" and "" or "_PC:"..pc,1)))
+            x.XSync(d,0)
+            local current = title(id,atom)
+            if browserName(current) and field(current,"PC") == "N" then ok=false end
+        end
+    end
+    f:close()
+    if ok then os.remove(chrome) end
+    return ok
+end
 local function leaveFullscreen(home)
     if proxy then
+        if not restoreChrome() then return false end
         local f = io.open(geometry, "r")
         if f then
             local id, px, py, w, h = f:read("*n","*n","*n","*n","*n")
@@ -231,9 +303,20 @@ local function leaveFullscreen(home)
     return true
 end
 
+local function fitRoot(id)
+    x.XMoveResizeWindow(d,id,0,0,width,height)
+    x.XSync(d,0)
+end
+
+-- Give Awesome the first opportunity to fit the window. Some Chromium
+-- builds apply the device scale twice and keep the oversized bounds.
+local candidate, mismatches, resizeSent = nil, 0, false
 local function layout()
     attempts = attempts + 1
-    local app, bars = scan(attempts == 1 or attempts == 10)
+    local app, bars, focus = scan(attempts == 1 or attempts == 10)
+    if not app or #bars > 0 or focus ~= app.id or candidate ~= app.id then
+        candidate, mismatches = app and app.id, 0
+    end
     if not app or (proxy and app.id ~= browser) then return false end
     local changed = false
     for _,bar in ipairs(bars) do
@@ -251,13 +334,27 @@ local function layout()
     if changed then x.XSync(d,0); return false end
     local a = app.a
     local fit = #bars == 0 and a.x == 0 and a.y == 0 and a.width == width and a.height == height
-    if fit then browser = app.id end
+    if fit then
+        browser = app.id
+    elseif not proxy and not resizeSent and #bars == 0 and focus == app.id then
+        mismatches = mismatches + 1
+        if mismatches == 10 then
+            resizeSent = true
+            log("Request fullscreen resize %dx%d at %d,%d to %dx%d",a.width,a.height,a.x,a.y,width,height)
+            fitRoot(app.id)
+            -- A window manager can reject the request. Only the next
+            -- scan of actual bounds may acknowledge fullscreen.
+            return false
+        end
+    end
     if fit or attempts == 10 then log("Browser %dx%d at %d,%d bars=%d",a.width,a.height,a.x,a.y,#bars) end
     return fit
 end
+local imx = not proxy and os.getenv("WB_IMX")
+if imx ~= "rex" and imx ~= "zelda" then imx = nil end
 local function checkSwipe()
     local native = os.getenv("WB_MTK_STEPS") == "12"
-    if not native and not proxy then return end
+    if not native and not proxy and not imx then return end
     local ok, result, legacy, fb = pcall(function()
         local f = assert(io.open("/etc/xdg/awesome/lab126_ligl.lua","r"))
         local api = f:read(256*1024)
@@ -267,7 +364,7 @@ local function checkSwipe()
         local turn = dofile("turn.lua")
         if not native then
             local module = dofile("framebuffer.lua")
-            return turn(), module, module.open(width,height)
+            return turn(), module, module.open(width,height,imx)
         end
         local map = assert(api:match("s_fid_map%s*=%s*{([^}]+)}"),"missing display mode map")
         local modes = {}
@@ -277,7 +374,7 @@ local function checkSwipe()
     end)
     if ok then return result, legacy, fb end
     log("Display preflight failed: %s",tostring(result):sub(1,160))
-    if not proxy then
+    if mode == "before" then
         local f = assert(io.open(run .. "/no-display","w"))
         f:close()
     end
@@ -289,17 +386,81 @@ if mode == "session" or mode == "proxy" then
     local focus, revert = ffi.new("XID[1]"), ffi.new("int[1]")
     local function active()
         x.XGetInputFocus(d, focus, revert)
-        return tonumber(focus[0]) == browser and classify(browser) == "browser"
+        local id = tonumber(focus[0])
+        -- Mesquite gives keyboard focus to a child of the application.
+        -- Require an actual parent chain, never infer it from adjacent XIDs.
+        if mesquite and id ~= browser then
+            local r,p = ffi.new("XID[1]"),ffi.new("XID[1]")
+            local list,n = ffi.new("XID *[1]"),ffi.new("unsigned int[1]")
+            for i=1,8 do
+                if not id or id <= 1 or id == root then break end
+                if x.XQueryTree(d,id,r,p,list,n) == 0 then return false end
+                if list[0] ~= nil then x.XFree(list[0]) end
+                id = tonumber(p[0])
+                if id == browser then break end
+            end
+        end
+        return id == browser and classify(browser) == "browser"
     end
     local engaged = false
-    if proxy then
-        refresh, legacy, fb = checkSwipe()
-        log("Proxy display: native WIPE=%s framebuffer=%s", tostring(refresh ~= nil and not fb),fb and fb.kind or "off")
+    if proxy or imx then
+        if not mesquite then refresh, legacy, fb = checkSwipe() end
+        log("%s display: native WIPE=%s framebuffer=%s",mode,tostring(refresh ~= nil and not fb),fb and fb.kind or "off")
     end
-    local function releaseScreen()
-        if not engaged then return true end
-        local ok = leaveFullscreen(false)
-        if not ok then
+    local function restoreHome()
+        -- Hold the old page only during an explicit return to Home. The
+        -- firmware timeout still releases it if the session is interrupted.
+        local id = browser
+        if not proxy and not refresh and os.getenv("WB_MTK_STEPS") == "12" then
+            local ok, handle = pcall(function() return dofile("turn.lua")() end)
+            if ok then refresh = handle end
+        end
+        local held = false
+        if id and refresh and active() then
+            local ok, paused = pcall(refresh.begin,id)
+            held = ok and paused
+        end
+        local ok, restoredUI = pcall(function()
+            if not leaveFullscreen(true) then return false end
+            -- Status bar visibility alone can precede the Home switch.
+            -- Wait briefly for focus transfer and stable bottom-bar bounds.
+            local previous, count = nil, 0
+            for i=1,16 do
+                ffi.C.usleep(20000)
+                if not id or not active() then
+                    local _, bars = scan(false)
+                    local bounds = ""
+                    for _,bar in ipairs(bars) do
+                        if bar.kind == "bottom" then
+                            local a = attributes(bar.id)
+                            if a then bounds = table.concat({bar.id,a.x,a.y,a.width,a.height},":") end
+                        end
+                    end
+                    count = bounds == previous and count+1 or 1
+                    previous = bounds
+                    if count >= 3 and bounds ~= "" then break end
+                end
+            end
+            return true
+        end)
+        if held then pcall(refresh.release,id) end
+        log("Home transition held=%s restored=%s",tostring(held),tostring(ok and restoredUI))
+        return ok and restoredUI
+    end
+    local function releaseScreen(home)
+        if not engaged then
+            if not home then return true end
+            local app = scan(false)
+            if not app then return false end
+            browser = app.id
+            local foreground = active()
+            browser = nil
+            return foreground and request("com.lab126.appmgrd start app://com.lab126.booklet.home")
+        end
+        if home and not active() then return false end
+        local ok
+        if home then ok = restoreHome() else ok = leaveFullscreen(false) end
+        if not ok and not home then
             ffi.C.usleep(100000)
             ok = leaveFullscreen(false)
         end
@@ -319,8 +480,13 @@ if mode == "session" or mode == "proxy" then
                 browser = app.id
                 if active() then break end
             end
-            if i == 9 then return false end
+            if i == 9 then scan(true); return false end
             ffi.C.usleep(40000)
+        end
+        if mesquite then
+            if not engaged then scan(true) end
+            engaged = true
+            return fitMesquite(browser) and active()
         end
         if not engaged then
             local f = assert(io.open(pillow,"w"))
@@ -340,8 +506,7 @@ if mode == "session" or mode == "proxy" then
                 local f = assert(io.open(geometry,"w"))
                 assert(f:write(browser," ",a.x," ",a.y," ",a.width," ",a.height,"\n"))
                 assert(f:close())
-                x.XMoveResizeWindow(d,browser,0,0,width,height)
-                x.XSync(d,0)
+                fitRoot(browser)
             end
             ffi.C.usleep(30000)
         end
@@ -384,13 +549,18 @@ if mode == "session" or mode == "proxy" then
         if not browser then return false end
         -- A pending cancel may already have interrupted the sample loop.
         if op == "c" and not baseline then return true end
+        if imx and not fb and op ~= "f" then return false end
         if not refresh then refresh = dofile("turn.lua")() end
         if op == "c" then baseline = nil; return refresh.release(browser) end
         if op == "f" then return active() and refresh.full(width,height) end
         local steps, delay
-        if fb then
+        if fb and proxy then
             op, steps, delay = legacy.decode(op)
             if not op or not fb.valid() then return false end
+        elseif fb then
+            -- Chromium uses the same begin/commit protocol as native WIPE.
+            steps, delay = 12, 10
+            if not baseline and not fb.valid() then return false end
         elseif op:byte() >= 128 then return false end
         local capture = fb and fb.sample or sample
         if op == "b" or op == ">" or op == "<" then
@@ -417,7 +587,8 @@ if mode == "session" or mode == "proxy" then
                     local function owned()
                         return active() and refresh.holding(browser) and fb.valid()
                     end
-                    local ran, status = pcall(legacy.sweep,width,op,steps,delay,elapsed,interrupted,owned,fb.submit)
+                    local edge = direction == 8 and ">" or "<"
+                    local ran, status = pcall(legacy.sweep,width,edge,steps,delay,elapsed,interrupted,owned,fb.submit)
                     reason = ran and status or "refresh-error"
                 end
                 -- Even on cancellation or driver errors, relinquish the timed
@@ -453,16 +624,22 @@ if mode == "session" or mode == "proxy" then
     end
     while nextRequest() do
         local ok, after = false, nil
+        if baseline and not string.char(b[0]):match("^[npc]$") then -- abandoned BEGIN
+            pcall(refresh.release,browser)
+            baseline = nil
+        end
         if proxy and b[0] == 63 then
             local success, result = pcall(enterScreen)
             ok = success and result
             if not ok then log("Proxy fullscreen unavailable"); releaseScreen() end
         elseif proxy and b[0] == 114 then
             ok = releaseScreen()
+        elseif proxy and b[0] == 104 then
+            ok = releaseScreen(true)
         elseif proxy and (not engaged or not refresh) then
             ok = false
         elseif b[0] == 114 or b[0] == 104 then -- RESTORE / RESTORE_HOME
-            ok = leaveFullscreen(b[0] == 104)
+            if b[0] == 104 then ok = restoreHome() else ok = leaveFullscreen(false) end
         elseif b[0] == 63 then -- LAYOUT, see src/display.h
             ok = layout()
             if not ok and next(hidden) then
@@ -487,17 +664,16 @@ if mode == "session" or mode == "proxy" then
             if not success then log("Page check failed: %s", tostring(err):sub(1,160)) end
         end
     end
-    if proxy then
-        if baseline then pcall(refresh.release,browser) end
-        if fb then fb.close() end
-        restored = releaseScreen()
-    end
+    if baseline then pcall(refresh.release,browser) end
+    if fb then fb.close() end
+    if proxy then restored = releaseScreen() end
 elseif mode == "proxy-restore" then
     restored = leaveFullscreen(false)
 elseif mode == "restore" then
     restored = restore(false)
 elseif mode == "before" then
-    checkSwipe()
+    local _, _, probe = checkSwipe()
+    if probe then probe.close() end
     print(string.format("%dx%d", width,height))
 else
     scan(true)
