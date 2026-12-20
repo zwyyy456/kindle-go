@@ -1,16 +1,19 @@
-"""Analyze an extracted KPW3 5.16.2.1 HBC with Sighery/hbctool (version 84)."""
+"""Analyze an extracted KPW3 5.16.2.1 or 5.16.2.1.1 HBC with Sighery/hbctool (version 84)."""
 from pathlib import Path
 import argparse
 import gettext
 import hashlib
 import io
 import json
+from build_packages import BUILDS
 from hbctool import hbc
 from hbctool.hbc.hbc84.translator import operand_type
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('firmware_directory', type=Path)
 folder = parser.parse_args().firmware_directory
+build = (folder / 'version.txt').read_text().splitlines()[0]
+version = {f'System Software Version: {value}': key for key, value in BUILDS.items()}[build]
 original = (folder / 'KPPMainApp.js.hbc').read_bytes()
 bytecode = hbc.load(io.BytesIO(original))
 assert bytecode.getVersion() == 84
@@ -92,7 +95,7 @@ for p in patches:
 restored[-20:]=hashlib.sha1(restored[:-20]).digest()
 assert restored==original
 (folder/'KPPMainApp.js.hbc.patched').write_bytes(patched)
-result=dict(version='5.16.2.1',build=(folder/'version.txt').read_text().splitlines()[0],
+result=dict(version=version,build=build,
             file_size=len(original),function_count=len(headers),
             original_sha256=hashlib.sha256(original).hexdigest(),patched_sha256=hashlib.sha256(patched).hexdigest(),
             patches=patches,footer_offset=len(original)-20,

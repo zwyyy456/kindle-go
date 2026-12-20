@@ -11,14 +11,27 @@ import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+from build_packages import BUILDS, build
 
 
-ROOT = Path(__file__).resolve().parent
-VERSIONS = ("5.16.2.1",)
+VERSIONS = tuple(BUILDS)
 FIRMWARE_ROOT = None
 
 
 class PatchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory(prefix="kpw3-packages-")
+        cls.addClassCleanup(directory.cleanup)
+        cls.packages = Path(directory.name)
+        for version in VERSIONS:
+            build(version, cls.packages)
+            for variant in ("kual", "vera"):
+                with ZipFile(cls.packages / f"cloudclosure-kpw3-{version}-{variant}.zip") as archive:
+                    archive.extractall(cls.packages)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="cloudclosure-test-")
         self.addCleanup(self.directory.cleanup)
@@ -51,15 +64,18 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
             file.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"], TEST_ROOT=str(self.root))
 
-    def prepare(self, version):
-        source = ROOT / "extensions" / ("cloudclosure-kpw3-" + version)
+    def prepare(self, version, label=None):
+        source = self.packages / "extensions" / ("cloudclosure-kpw3-" + version)
         self.target = self.root / "KPPMainApp.js.hbc"
         self.version_file = self.root / "version.txt"
         self.log = self.root / "patch.log"
         self.script = self.root / "patch.sh"
         # Remap only filesystem/platform boundaries in the test copy; production
         # scripts deliberately expose no target-path or firmware override.
-        script = (source / "patch.sh").read_text()
+        entry = source / "patch.sh"
+        if label:
+            entry = self.packages / "documents" / f"CloudPopup-PW3-{version}-{label}.sh"
+        script = entry.read_text()
         script = script.replace("TARGET=/app/KPPMainApp/js/KPPMainApp.js.hbc", "TARGET=" + str(self.target))
         script = script.replace("VERSION_FILE=/etc/version.txt", "VERSION_FILE=" + str(self.version_file))
         script = script.replace("LOG=/mnt/us/cloudclosure-kpw3-" + version + ".log", "LOG=" + str(self.log))
@@ -71,13 +87,14 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
         shutil.copyfile(original, self.target)
         shutil.copyfile(FIRMWARE_ROOT / version / "version.txt", self.version_file)
         self.target.chmod(0o644)
+        self.log.unlink(missing_ok=True)
         events = self.root / "mount-events"
         events.unlink(missing_ok=True)
         for file in self.root.glob("KPPMainApp.js.hbc.cloudclosure.*"):
             file.unlink()
 
-    def run_patch(self, action, **env):
-        result = subprocess.run(["sh", str(self.script), action], env=dict(self.env, **env), capture_output=True, text=True)
+    def run_patch(self, *args, **env):
+        result = subprocess.run(["sh", str(self.script), *args], env=dict(self.env, **env), capture_output=True, text=True)
         self.assertEqual(list(self.root.glob("KPPMainApp.js.hbc.cloudclosure.*")), [])
         return result
 
@@ -102,6 +119,29 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
                 self.assertEqual(self.run_patch("restore").returncode, 0)
                 self.assertEqual(self.mount_events(), ["rw", "ro", "rw", "ro"])
 
+    def test_standalone_scripts(self):
+        for version in VERSIONS:
+            for label in ("Disable", "Restore"):
+                with self.subTest(version=version, label=label):
+                    self.prepare(version, label)
+                    if label == "Restore":
+                        self.target.write_bytes(self.patched)
+                    self.assertEqual(self.run_patch().returncode, 0)
+                    self.assertEqual(self.target.read_bytes(), self.patched if label == "Disable" else self.original)
+
+    def test_other_kpw3_build_is_refused_before_mount(self):
+        for version in VERSIONS:
+            for other in BUILDS.keys() - {version}:
+                for action in ("apply", "restore"):
+                    with self.subTest(version=version, other=other, action=action):
+                        self.prepare(version)
+                        self.version_file.write_text(f"System Software Version: {BUILDS[other]}\n")
+                        before = self.original if action == "apply" else self.patched
+                        self.target.write_bytes(before)
+                        self.assertNotEqual(self.run_patch(action).returncode, 0)
+                        self.assertEqual(self.mount_events(), [])
+                        self.assertEqual(self.target.read_bytes(), before)
+
     def test_wrong_build_and_modified_application_are_rejected(self):
         for version in VERSIONS:
             with self.subTest(version=version):
@@ -120,27 +160,33 @@ print(hashlib.sha256(p.read_bytes()).hexdigest(), str(p))
                 self.assertEqual(self.mount_events(), [])
 
     def test_staging_and_read_write_failures_preserve_live_file(self):
-        for failure in ("TEST_DD_FAILURE", "TEST_RW_FAILURE"):
-            with self.subTest(failure=failure):
-                self.prepare(VERSIONS[0])
-                self.assertNotEqual(self.run_patch("apply", **{failure: "1"}).returncode, 0)
-                self.assertEqual(self.target.read_bytes(), self.original)
-                self.assertEqual(self.mount_events(), ["rw", "ro"])
+        for version in VERSIONS:
+            for failure in ("TEST_DD_FAILURE", "TEST_RW_FAILURE"):
+                with self.subTest(version=version, failure=failure):
+                    self.prepare(version)
+                    self.assertNotEqual(self.run_patch("apply", **{failure: "1"}).returncode, 0)
+                    self.assertEqual(self.target.read_bytes(), self.original)
+                    self.assertEqual(self.mount_events(), ["rw", "ro"])
 
     def test_read_only_failure_does_not_report_success(self):
-        self.prepare(VERSIONS[0])
-        self.assertNotEqual(self.run_patch("apply", TEST_RO_FAILURE="1").returncode, 0)
-        self.assertEqual(self.target.read_bytes(), self.patched)
-        self.assertNotIn("Success;", self.log.read_text())
-        self.assertIn("could not restore read-only root", self.log.read_text())
+        for version in VERSIONS:
+            with self.subTest(version=version):
+                self.prepare(version)
+                self.assertNotEqual(self.run_patch("apply", TEST_RO_FAILURE="1").returncode, 0)
+                self.assertEqual(self.target.read_bytes(), self.patched)
+                self.assertNotIn("Success;", self.log.read_text())
+                self.assertIn("could not restore read-only root", self.log.read_text())
 
     def test_kual_actions_and_syntax(self):
         for version in VERSIONS:
             with self.subTest(version=version):
-                folder = ROOT / "extensions" / ("cloudclosure-kpw3-" + version)
+                folder = self.packages / "extensions" / ("cloudclosure-kpw3-" + version)
                 config = ET.parse(folder / "config.xml").getroot()
                 menu = folder / config.findtext("menus/menu")
-                actions = json.loads(menu.read_text())["items"][0]["items"]
+                self.assertEqual(config.findtext("information/id"), folder.name)
+                group = json.loads(menu.read_text())["items"][0]
+                self.assertEqual(group["name"], f"Cloud popup PW3 {version}")
+                actions = group["items"]
                 self.assertEqual([item["action"] for item in actions], ["sh ./patch.sh apply", "sh ./patch.sh restore"])
                 self.assertEqual(subprocess.run(["sh", "-n", str(folder / "patch.sh")]).returncode, 0)
 

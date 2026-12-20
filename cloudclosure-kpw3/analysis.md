@@ -1,8 +1,23 @@
-# KPW3 5.16.2.1 分析记录
+# KPW3 5.16.2.1 和 5.16.2.1.1 分析记录
 
-分析日期：2026-11-01。
+## 5.16.2.1.1
 
-## 固件与解包
+[Amazon 官方固件](https://s3.amazonaws.com/firmwaredownloads/update_kindle_all_new_paperwhite_5.16.2.1.1.bin)
+共 270,243,071 字节。FB03 目标 OTA 为 `4097470002`，整包按 8 MiB 分段计算的
+ETag 与官方存储一致（`3825bc64c2b3ed97b9184787543ed580-33`）。
+`rootfs.img.gz` 的 MD5 与 `update-payload.dat` 一致（`27867b02c68e62a86cb5423217816d92`）。
+未验证数字签名。
+
+提取的 `prettyversion.txt` 显示 `Kindle 5.16.2.1.1`，`version.txt` 构建为
+`002-juno_16020101_muscat_wario-409747`。KPPMainApp 的 SHA-256 为
+`999d9234f5557820ce13526fa7732e2bebe273a84f5a375c97f9a1936d4cafa2`，
+与 5.16.2.1 原文件相同。独立分析 11,741 个函数后，确认下述位置、替换字节和恢复结果一致。
+打包时复用 5.16.2.1 扩展，替换构建标识、版本标签、菜单 ID 和日志名。
+每份脚本仅接受一个构建，在重新挂载前拒绝另一个构建。
+
+## 5.16.2.1
+
+分析日期为 2026-11-01。
 
 从 Amazon 官方存储下载
 [update_kindle_all_new_paperwhite_5.16.2.1.bin](https://s3.amazonaws.com/firmwaredownloads/update_kindle_all_new_paperwhite_5.16.2.1.bin)，
