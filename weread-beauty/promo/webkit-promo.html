@@ -1,0 +1,2225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WeRead Beauty · WebKit 宣传片</title>
+  <style>
+    :root {
+      --bg-outer: #0f1211;
+      --paper: #f3f1ea;
+      --paper-card: #faf9f4;
+      --eink-bg: #ecebe3;
+      --eink-panel: #f6f5f0;
+      --ink: #151716;
+      --ink-2: #383c3a;
+      --ink-muted: #696e6b;
+      --line: #d4d2c8;
+      --line-dark: #1c201e;
+      --accent: #1f6257;
+      --accent-soft: rgba(31, 98, 87, 0.12);
+      --warn: #b84a2d;
+      --warn-soft: rgba(184, 74, 45, 0.12);
+      --serif: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
+      --kai: "Kaiti SC", "STKaiti", "LXGW WenKai", "KaiTi", serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-outer);
+      font-family: var(--sans);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    .viewport {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    body.render-mode .viewport { display: block; }
+
+    /* 1920x1080 Broadcast 16:9 Stage */
+    .stage {
+      position: relative;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: center center;
+      background:
+        radial-gradient(circle at 18% 16%, rgba(255, 255, 255, 0.82), transparent 44%),
+        radial-gradient(circle at 86% 84%, rgba(196, 212, 206, 0.36), transparent 50%),
+        var(--paper);
+      overflow: hidden;
+      box-shadow: 0 32px 96px rgba(0, 0, 0, 0.65);
+    }
+
+    body.render-mode .stage {
+      transform-origin: top left;
+      transform: none !important;
+      box-shadow: none;
+    }
+
+    body.render-mode *,
+    body.render-mode *::before,
+    body.render-mode *::after {
+      transition-duration: 0.001ms !important;
+    }
+
+    .stage::before {
+      content: "";
+      position: absolute;
+      inset: 26px;
+      border: 1px solid rgba(28, 32, 30, 0.13);
+      border-radius: 18px;
+      pointer-events: none;
+      z-index: 40;
+    }
+
+    .stage::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      opacity: 0.032;
+      pointer-events: none;
+      z-index: 41;
+      background-image: radial-gradient(#000 0.7px, transparent 0.7px);
+      background-size: 4px 4px;
+    }
+
+    /* Top HUD */
+    .hud-top {
+      position: absolute;
+      top: 46px;
+      left: 64px;
+      right: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 45;
+      pointer-events: none;
+    }
+
+    .brand-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(250, 249, 244, 0.92);
+      border: 1.5px solid rgba(28, 32, 30, 0.22);
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--ink);
+    }
+
+    .brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .chapter-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(21, 23, 22, 0.92);
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+    }
+
+    .chapter-badge .num { font-family: var(--mono); opacity: 0.65; }
+
+    /* Scenes */
+    .scene {
+      position: absolute;
+      inset: 0;
+      padding: 102px 84px 116px 84px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(14px) scale(0.992);
+      transition: opacity 0.42s cubic-bezier(.22, 1, .36, 1), transform 0.5s cubic-bezier(.22, 1, .36, 1);
+      z-index: 10;
+    }
+
+    .scene.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+      z-index: 20;
+    }
+
+    /* Classic Recessed-Bezel Kindle (KPW1 / KPW2 / KPW3) Shell */
+    .kindle-classic {
+      position: relative;
+      width: 516px;
+      height: 726px;
+      border-radius: 30px;
+      background: linear-gradient(155deg, #323434 0%, #202222 45%, #161818 100%);
+      padding: 40px 38px 74px 38px;
+      box-shadow:
+        0 40px 80px rgba(18, 22, 20, 0.28),
+        0 12px 26px rgba(18, 22, 20, 0.16),
+        inset 0 1.5px 1px rgba(255, 255, 255, 0.15),
+        inset 0 -3px 6px rgba(0, 0, 0, 0.65);
+      flex-shrink: 0;
+    }
+
+    .kindle-classic.compact {
+      width: 444px;
+      height: 622px;
+      border-radius: 26px;
+      padding: 34px 32px 62px 32px;
+    }
+
+    .kindle-classic::after {
+      content: "kindle";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 24px;
+      text-align: center;
+      font-family: var(--sans);
+      font-size: 21px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: rgba(255, 255, 255, 0.34);
+    }
+
+    .kindle-classic.compact::after {
+      bottom: 19px;
+      font-size: 18px;
+    }
+
+    /* Classic recessed inner bevel around e-ink panel */
+    .kindle-recess {
+      width: 100%;
+      height: 100%;
+      padding: 4px;
+      border-radius: 6px;
+      background: #0f1010;
+      box-shadow:
+        inset 0 4px 8px rgba(0, 0, 0, 0.75),
+        0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+
+    .kindle-screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 3px;
+      overflow: hidden;
+      background: var(--eink-bg);
+      color: #161615;
+    }
+
+    .media-slot {
+      position: absolute;
+      inset: 0;
+      z-index: 35;
+      display: none;
+      background: #111;
+    }
+    .media-slot.has-media { display: block; }
+    .media-slot video,
+    .media-slot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .media-slot-badge {
+      position: absolute;
+      top: 10px; right: 10px;
+      background: rgba(21, 23, 22, 0.8);
+      color: #fff;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    /* E-ink Page */
+    .eink-page {
+      position: absolute;
+      inset: 0;
+      background: var(--eink-bg);
+      padding: 24px 22px 22px 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      font-family: var(--kai);
+      color: #171817;
+    }
+
+    .eink-page .chap-header {
+      font-family: var(--sans);
+      font-size: 12px;
+      color: #666a67;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .eink-page .book-body {
+      flex: 1;
+      font-size: 20px;
+      line-height: 1.64;
+      text-align: justify;
+      overflow: hidden;
+    }
+
+    .eink-page .book-body p { margin-bottom: 14px; text-indent: 2em; }
+    .eink-page .book-body p.no-indent { text-indent: 0; }
+
+    .eink-page .page-footer {
+      font-size: 11.5px;
+      color: #6c706d;
+      display: flex;
+      justify-content: space-between;
+      padding-top: 8px;
+      font-family: var(--sans);
+    }
+
+    /* Direct Crisp Page Swap Flash (Subtle e-ink refresh feel) */
+    .direct-page {
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      opacity: 0;
+    }
+
+    .eink-quick-blink {
+      position: absolute;
+      inset: 0;
+      background: #1a1b1a;
+      opacity: 0;
+      z-index: 18;
+      pointer-events: none;
+    }
+
+    .tap-ripple {
+      position: absolute;
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      border: 3px solid var(--accent);
+      background: rgba(31, 98, 87, 0.16);
+      transform: translate(-50%, -50%) scale(0.4);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 30;
+    }
+
+    /* Shared Scene Header */
+    .scene-title-block { text-align: center; }
+    .scene-title-block h2 {
+      font-family: var(--serif);
+      font-size: 49px;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+    }
+    .scene-title-block p {
+      margin-top: 8px;
+      font-size: 22px;
+      color: var(--ink-muted);
+    }
+
+    /* ---------- SCENE 1: HERO ---------- */
+    .s1-layout {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 90px;
+    }
+
+    .s1-copy {
+      max-width: 820px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .s1-eyebrow {
+      display: inline-flex;
+      align-self: flex-start;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 20px;
+      border-radius: 999px;
+      border: 1.5px solid var(--line-dark);
+      background: #fff;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .s1-eyebrow .accent-chip {
+      background: var(--accent);
+      color: #fff;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 15px;
+    }
+
+    .s1-kicker {
+      font-size: 30px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .s1-headline {
+      font-family: var(--serif);
+      font-size: 70px;
+      font-weight: 900;
+      line-height: 1.18;
+      color: var(--ink);
+    }
+
+    .s1-headline .underline {
+      display: inline-block;
+      position: relative;
+      z-index: 1;
+    }
+    .s1-headline .underline::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 6px;
+      height: 16px;
+      background: rgba(31, 98, 87, 0.24);
+      z-index: -1;
+      border-radius: 4px;
+    }
+
+    .s1-sub {
+      font-size: 24.5px;
+      line-height: 1.58;
+      color: var(--ink-2);
+    }
+
+    .pill-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+    .feature-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 19px;
+      border-radius: 13px;
+      background: var(--paper-card);
+      border: 1.5px solid var(--line-dark);
+      font-size: 18.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .feature-pill.dark { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+    .floating-callout {
+      position: absolute;
+      z-index: 32;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 17.5px;
+      font-weight: 700;
+      box-shadow: 0 12px 26px rgba(0, 0, 0, 0.24);
+      white-space: nowrap;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    /* ---------- SCENE 2: MESQUITE 897px BUG vs WEBKIT FULLSCREEN ---------- */
+    .s2-layout {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .compare-grid {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 40px;
+      width: 100%;
+    }
+
+    .compare-side { display: flex; align-items: center; gap: 22px; }
+    .compare-notes { width: 262px; display: flex; flex-direction: column; gap: 15px; }
+
+    .note-tag {
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1.5px solid var(--line);
+      background: var(--paper-card);
+    }
+    .note-tag.bad {
+      border-color: rgba(184, 74, 45, 0.4);
+      background: #fdf6f3;
+    }
+    .note-tag.good {
+      border-color: var(--accent);
+      background: #fff;
+      box-shadow: 0 8px 20px rgba(20, 28, 26, 0.08);
+    }
+    .note-tag strong { display: block; font-size: 19.5px; margin-bottom: 4px; }
+    .note-tag.bad strong { color: var(--warn); }
+    .note-tag.good strong { color: var(--accent); }
+    .note-tag span { font-size: 15px; line-height: 1.45; color: var(--ink-2); }
+
+    .vs-badge {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: var(--ink);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--serif);
+      font-size: 26px;
+      font-weight: 900;
+      flex-shrink: 0;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.2);
+    }
+
+    /* Old Mesquite Top Bar + Bottom 127px Dead Zone */
+    .stock-statusbar {
+      height: 28px;
+      background: #e3e2db;
+      border-bottom: 1.5px solid #222;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .stock-toolbar {
+      height: 38px;
+      background: #f0efe9;
+      border-bottom: 1.5px solid #333;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 8px;
+      font-size: 11.5px;
+    }
+    .stock-url {
+      flex: 1; height: 23px;
+      border: 1px solid #666; border-radius: 3px; background: #fff;
+      display: flex; align-items: center; padding: 0 6px;
+      color: #555; font-family: var(--mono); font-size: 10.5px;
+    }
+    .mesquite-deadzone {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 74px;
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(184, 74, 45, 0.14),
+        rgba(184, 74, 45, 0.14) 8px,
+        rgba(184, 74, 45, 0.04) 8px,
+        rgba(184, 74, 45, 0.04) 16px
+      );
+      border-top: 2.5px dashed var(--warn);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      color: var(--warn);
+      font-weight: 700;
+      font-size: 12px;
+    }
+    .mesquite-deadzone small {
+      font-family: var(--mono);
+      font-size: 11px;
+      background: var(--warn);
+      color: #fff;
+      padding: 1px 7px;
+      border-radius: 4px;
+    }
+
+    .full-dim-pill {
+      position: absolute;
+      bottom: 12px;
+      right: 12px;
+      z-index: 22;
+      background: var(--accent);
+      color: #fff;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 6px;
+      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.22);
+    }
+
+    /* ---------- AUTHENTIC WEREAD-BEAUTY PANEL ---------- */
+    .wb-panel {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      background: var(--eink-panel);
+      border-top: 2px solid #181818;
+      z-index: 22;
+      font-family: var(--sans);
+      color: #151515;
+      transform: translateY(105%);
+      transition: transform 0.4s cubic-bezier(.22, 1, .36, 1);
+      box-shadow: 0 -10px 26px rgba(0, 0, 0, 0.14);
+    }
+    .wb-panel.open { transform: translateY(0); }
+    .wb-head {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      padding: 9px 11px;
+      border-bottom: 1.5px solid #222;
+      background: #e9e8e0;
+    }
+    .wb-head-title { font-size: 13.5px; font-weight: 700; text-align: center; }
+    .wb-head-r { text-align: right; }
+    .wb-body { padding: 9px 11px 12px 11px; display: flex; flex-direction: column; gap: 7px; }
+    .wb-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+    .wb-label { font-size: 12.5px; font-weight: 600; color: #333; width: 66px; flex-shrink: 0; }
+    .wb-controls { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+    .wb-btn {
+      padding: 4px 9px;
+      border: 1.5px solid #222;
+      border-radius: 5px;
+      background: #fff;
+      color: #151515;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .wb-btn.active { background: #151515; color: #fff; }
+    .wb-btn.pulse { box-shadow: 0 0 0 3px rgba(31, 98, 87, 0.45); border-color: var(--accent); }
+    .wb-val { min-width: 52px; text-align: center; font-size: 12.5px; font-weight: 700; font-family: var(--mono); }
+
+    /* Paginated Font Specimen List */
+    .wb-font-list { display: flex; flex-direction: column; }
+    .wb-font-item {
+      display: grid;
+      grid-template-columns: 36px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid #d4d1c7;
+      background: #f9f8f4;
+    }
+    .wb-font-item.selected { background: #e8e6dc; }
+    .wb-font-item.pulse-row { outline: 2.5px solid var(--accent); outline-offset: -2.5px; background: #fff; }
+    .wb-font-mark { font-size: 11px; font-weight: 700; color: #151716; }
+    .wb-font-name b { display: block; font-size: 13.5px; }
+    .wb-font-name small {
+      display: inline-block;
+      margin-top: 2px;
+      font-size: 10.5px;
+      color: #555a57;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, 0.06);
+    }
+    .wb-font-name small.tag-cached { background: #151716; color: #fff; }
+    .wb-font-name small.tag-mine { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+    .wb-font-sample { font-size: 19px; color: #181817; letter-spacing: 0.05em; }
+    .wb-font-pages { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; background: #e9e8e0; }
+
+    /* ---------- SPLIT LAYOUTS (SCENES 3, 4, 5) ---------- */
+    .split-layout {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 82px;
+    }
+
+    .right-col { width: 830px; display: flex; flex-direction: column; gap: 20px; }
+    .right-col h2 { font-family: var(--serif); font-size: 48px; font-weight: 900; line-height: 1.18; }
+    .right-col .lead { font-size: 21px; color: var(--ink-muted); margin-top: -6px; }
+
+    .card-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .feat-card {
+      padding: 19px 21px;
+      border-radius: 16px;
+      background: var(--paper-card);
+      border: 1.5px solid var(--line);
+      transition: all 0.28s ease;
+    }
+    .feat-card.lit {
+      border-color: var(--accent);
+      background: #fff;
+      box-shadow: 0 12px 28px rgba(20, 28, 26, 0.1);
+      transform: translateY(-3px);
+    }
+    .feat-card .tag {
+      display: inline-block;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--line);
+      color: var(--ink-2);
+      margin-bottom: 9px;
+    }
+    .feat-card.lit .tag { background: var(--accent); color: #fff; }
+    .feat-card h3 { font-size: 22.5px; font-weight: 800; margin-bottom: 6px; }
+    .feat-card p { font-size: 16.5px; line-height: 1.5; color: var(--ink-2); }
+
+    /* KUAL Font Converter Strip */
+    .kual-convert-box {
+      padding: 18px 22px;
+      border-radius: 16px;
+      background: #161b19;
+      color: #f2f4f2;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+    }
+    .kual-convert-head { display: flex; align-items: center; justify-content: space-between; font-size: 16px; font-weight: 700; }
+    .kual-status-mono {
+      font-family: var(--mono);
+      font-size: 14.5px;
+      color: #8ee0cf;
+      padding: 4px 12px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .kual-bar-bg { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+    .kual-bar-fill { height: 100%; width: 0%; background: #8ee0cf; border-radius: 999px; }
+    .kual-convert-foot { font-size: 14.5px; color: rgba(242, 244, 242, 0.72); display: flex; justify-content: space-between; }
+
+    /* KPW1 Curly Quote Fix + Weight Strip in Scene 4 */
+    .detail-strip {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 16px;
+    }
+    .mini-showcase {
+      padding: 15px 18px;
+      border-radius: 16px;
+      background: #fff;
+      border: 1.5px solid var(--line-dark);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mini-showcase-title { font-size: 15px; font-weight: 800; color: var(--ink); display: flex; justify-content: space-between; }
+    .quote-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .quote-box {
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--eink-bg);
+      font-family: var(--serif);
+      font-size: 19px;
+      text-align: center;
+    }
+    .quote-box small { display: block; font-family: var(--sans); font-size: 12px; margin-top: 4px; font-weight: 700; }
+    .quote-box.bad small { color: var(--warn); }
+    .quote-box.good small { color: var(--accent); }
+    .quote-squish { letter-spacing: -0.28em; color: var(--warn); }
+
+    .weight-mini-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .weight-sample {
+      text-align: center;
+      padding: 7px 6px;
+      border-radius: 9px;
+      background: var(--eink-bg);
+      transition: all 0.25s ease;
+    }
+    .weight-sample.active { outline: 2.5px solid var(--accent); background: #fff; }
+    .weight-sample .glyph { font-family: var(--kai); font-size: 23px; }
+    .weight-sample .cap { font-size: 12px; color: var(--ink-muted); margin-top: 2px; font-weight: 600; }
+
+    /* ---------- SCENE 5: GESTURE & SANDBOX EXIT ---------- */
+    .hold-ring {
+      position: absolute;
+      top: 44px; left: 44px;
+      width: 76px; height: 76px;
+      transform: translate(-50%, -50%);
+      z-index: 30;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .hold-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+    .hold-label {
+      position: absolute;
+      top: 32px; left: 88px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 13.5px;
+      font-weight: 700;
+      z-index: 31;
+      opacity: 0;
+      white-space: nowrap;
+    }
+
+    .temp-sheet {
+      position: absolute;
+      left: 14px; right: 14px; bottom: 14px;
+      background: #fff;
+      border: 2px solid #181818;
+      border-radius: 11px;
+      padding: 13px;
+      z-index: 28;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      transform: translateY(130%);
+      transition: transform 0.35s cubic-bezier(.22, 1, .36, 1);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+    }
+    .temp-sheet.open { transform: translateY(0); }
+    .temp-sheet-title { font-size: 12.5px; color: #666; text-align: center; font-weight: 600; }
+    .temp-sheet-btns { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: 7px; }
+    .temp-sheet-btn {
+      padding: 9px 7px;
+      border: 1.5px solid #181818;
+      border-radius: 7px;
+      text-align: center;
+      font-size: 12.5px;
+      font-weight: 700;
+      background: #f8f7f3;
+    }
+    .temp-sheet-btn.hit { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+    .kindle-home {
+      position: absolute;
+      inset: 0;
+      background: #efeee7;
+      z-index: 29;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.42s ease;
+      display: flex;
+      flex-direction: column;
+    }
+    .kindle-home.visible { opacity: 1; }
+    .restored-status {
+      height: 32px;
+      background: #e7e6de;
+      border-bottom: 1.5px solid #222;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      position: relative;
+    }
+    .restored-highlight { position: absolute; inset: 0; border: 2.5px solid var(--accent); background: var(--accent-soft); }
+    .kindle-home-body { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .home-books { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; flex: 1; }
+    .mini-cover {
+      border: 1.5px solid #333;
+      border-radius: 5px;
+      background: linear-gradient(180deg, #fff, #e3e1d8);
+      padding: 9px 7px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      font-family: var(--serif);
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .mini-cover small { font-family: var(--sans); font-size: 10.5px; color: #666; font-weight: 500; }
+
+    .info-stack { display: flex; flex-direction: column; gap: 16px; }
+    .info-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 18px;
+      padding: 20px 24px;
+      border-radius: 16px;
+      background: var(--paper-card);
+      border: 1.5px solid var(--line);
+      transition: all 0.3s ease;
+    }
+    .info-item.lit { background: #fff; border-color: var(--accent); box-shadow: 0 10px 26px rgba(20, 28, 26, 0.08); }
+    .info-icon {
+      width: 48px; height: 48px;
+      border-radius: 13px;
+      background: var(--accent);
+      color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px; font-weight: 800; flex-shrink: 0;
+    }
+    .info-item h3 { font-size: 23.5px; margin-bottom: 5px; }
+    .info-item p { font-size: 17px; line-height: 1.52; color: var(--ink-2); }
+
+    /* ---------- SCENE 6 & 7: INSTALL & SELECTION ---------- */
+    .col-layout { height: 100%; display: flex; flex-direction: column; justify-content: space-between; align-items: center; }
+    .steps-grid { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; }
+    .step-card {
+      background: var(--paper-card);
+      border: 1.5px solid var(--line);
+      border-radius: 20px;
+      padding: 24px 22px;
+      display: flex; flex-direction: column; gap: 14px;
+      transition: all 0.32s ease;
+    }
+    .step-card.lit {
+      background: #fff;
+      border-color: var(--accent);
+      transform: translateY(-5px);
+      box-shadow: 0 16px 34px rgba(20, 28, 26, 0.1);
+    }
+    .step-num { font-family: var(--mono); font-size: 38px; font-weight: 800; color: var(--line); line-height: 1; }
+    .step-card.lit .step-num { color: var(--accent); }
+    .step-card h3 { font-size: 24px; font-weight: 800; }
+    .step-card p { font-size: 17px; line-height: 1.52; color: var(--ink-2); }
+    .code-chip {
+      margin-top: auto;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: #eaeae2;
+      border: 1px solid var(--line);
+      font-family: var(--mono);
+      font-size: 13.5px;
+      color: var(--ink);
+      word-break: break-all;
+    }
+
+    .finder-strip {
+      width: 100%;
+      height: 158px;
+      border-radius: 20px;
+      background: #fff;
+      border: 1.5px solid var(--line-dark);
+      padding: 20px 34px;
+      display: flex; align-items: center; justify-content: space-between;
+      position: relative;
+      box-shadow: 0 12px 30px rgba(20, 28, 26, 0.06);
+    }
+    .folder-box {
+      display: flex; align-items: center; gap: 15px;
+      padding: 16px 24px;
+      border-radius: 14px;
+      border: 1.5px dashed var(--line-dark);
+      background: var(--paper);
+      min-width: 400px;
+    }
+    .folder-ico { width: 46px; height: 36px; border-radius: 8px; background: var(--ink); position: relative; flex-shrink: 0; }
+    .folder-ico::before {
+      content: ""; position: absolute; top: -6px; left: 0;
+      width: 19px; height: 8px; border-radius: 4px 4px 0 0; background: inherit;
+    }
+    .folder-box strong { display: block; font-family: var(--mono); font-size: 19px; }
+    .folder-box span { font-size: 14.5px; color: var(--ink-muted); }
+
+    .drag-track {
+      flex: 1; height: 4px; margin: 0 32px;
+      background: repeating-linear-gradient(90deg, var(--line-dark) 0 10px, transparent 10px 18px);
+      position: relative;
+    }
+    .flying-folder {
+      position: absolute; top: 50%; left: 12%;
+      transform: translate(-50%, -50%);
+      padding: 9px 17px;
+      border-radius: 12px;
+      background: var(--accent);
+      color: #fff;
+      font-family: var(--mono);
+      font-size: 15px;
+      font-weight: 700;
+      white-space: nowrap;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+    }
+
+    .trust-bar {
+      width: 100%;
+      display: flex; align-items: center; justify-content: center; gap: 30px;
+      padding: 15px 26px;
+      border-radius: 14px;
+      background: var(--ink);
+      color: #fff;
+      font-size: 19px;
+      font-weight: 600;
+    }
+    .trust-bar .sep { opacity: 0.35; }
+
+    .outro-grid { width: 100%; display: grid; grid-template-columns: 1.18fr 1fr; gap: 32px; }
+    .outro-card {
+      padding: 32px 36px;
+      border-radius: 22px;
+      background: #fff;
+      border: 2px solid var(--accent);
+      display: flex; flex-direction: column; gap: 18px;
+      box-shadow: 0 16px 40px rgba(20, 28, 26, 0.08);
+    }
+    .outro-card.next { background: var(--paper-card); border-color: var(--line-dark); border-style: dashed; }
+    .outro-badge {
+      display: inline-flex; align-self: flex-start;
+      padding: 6px 16px; border-radius: 999px;
+      background: var(--accent); color: #fff; font-size: 15.5px; font-weight: 700;
+    }
+    .outro-card.next .outro-badge { background: var(--ink); }
+    .outro-card h3 { font-family: var(--serif); font-size: 36px; font-weight: 900; }
+
+    .check-list { list-style: none; display: flex; flex-direction: column; gap: 13px; font-size: 20px; line-height: 1.48; color: var(--ink-2); }
+    .check-list li { display: flex; align-items: flex-start; gap: 11px; }
+    .check-list .bullet {
+      width: 25px; height: 25px; border-radius: 50%;
+      background: var(--accent); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 13px; font-weight: 800; flex-shrink: 0; margin-top: 3px;
+    }
+    .outro-card.next .bullet { background: var(--ink); }
+
+    .cta-banner {
+      width: 100%;
+      padding: 24px 38px;
+      border-radius: 20px;
+      background: var(--ink);
+      color: #fff;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .cta-left h4 { font-family: var(--serif); font-size: 32px; margin-bottom: 5px; }
+    .cta-left p { font-size: 19px; color: rgba(255, 255, 255, 0.76); }
+    .bili-actions { display: flex; gap: 14px; }
+    .bili-pill {
+      padding: 13px 22px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1.5px solid rgba(255, 255, 255, 0.3);
+      font-size: 20px; font-weight: 700;
+    }
+
+    /* ---------- SUBTITLE BAR ---------- */
+    .subtitle-wrap {
+      position: absolute; left: 110px; right: 110px; bottom: 36px; z-index: 48;
+      display: flex; justify-content: center; pointer-events: none; transition: opacity 0.25s ease;
+    }
+    .subtitle-wrap.hidden { opacity: 0; }
+    .subtitle-text {
+      background: rgba(18, 22, 20, 0.88);
+      color: #fff; padding: 11px 26px; border-radius: 12px;
+      font-size: 25px; font-weight: 500; letter-spacing: 0.02em; line-height: 1.4;
+      text-align: center; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28); max-width: 1540px;
+    }
+
+    /* ---------- DIRECTOR CONTROL BAR ---------- */
+    .director-bar {
+      position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 100;
+      background: rgba(18, 22, 20, 0.92); backdrop-filter: blur(12px); color: #f3f1ec;
+      border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 10px 16px;
+      display: flex; flex-direction: column; gap: 8px; width: min(1140px, 95vw);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    .director-bar.hidden { opacity: 0; transform: translateX(-50%) translateY(24px); pointer-events: none; }
+    .director-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .d-btn {
+      background: rgba(255, 255, 255, 0.1); color: #fff; border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .d-btn:hover { background: rgba(255, 255, 255, 0.2); }
+    .d-btn.active { background: #fff; color: #151716; }
+    .d-time { font-family: var(--mono); font-size: 13px; color: rgba(255, 255, 255, 0.78); min-width: 96px; }
+    .timeline { position: relative; flex: 1; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); cursor: pointer; overflow: hidden; }
+    .timeline-fill { height: 100%; width: 0%; background: #8ee0cf; border-radius: 999px; }
+    .scene-pills { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+    .scene-pill {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px;
+      background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.8);
+      border: 1px solid transparent; cursor: pointer;
+    }
+    .scene-pill.active { background: var(--accent); color: #fff; font-weight: 700; }
+
+    .media-drawer {
+      position: fixed; top: 18px; right: 18px; width: 380px;
+      background: rgba(18, 22, 20, 0.96); color: #f3f1ec;
+      border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 16px;
+      padding: 18px; z-index: 120; display: none; flex-direction: column; gap: 11px;
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6);
+    }
+    .media-drawer.open { display: flex; }
+    .media-drawer h4 { font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+    .media-drawer p { font-size: 12px; color: rgba(255, 255, 255, 0.68); line-height: 1.5; }
+    .slot-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.07); font-size: 13px;
+    }
+    .slot-item input[type="file"] { display: none; }
+
+    .toast-hint {
+      position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+      background: rgba(18, 22, 20, 0.9); color: #fff; padding: 8px 16px;
+      border-radius: 999px; font-size: 13px; z-index: 110;
+      opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+    }
+    .toast-hint.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="viewport">
+    <div class="stage" id="stage">
+      <!-- Top HUD -->
+      <div class="hud-top">
+        <div class="brand-pill">
+          <span class="brand-dot"></span>
+          <span>WeRead Beauty · WebKit</span>
+        </div>
+        <div class="chapter-badge" id="chapterBadge">
+          <span class="num">01 / 07</span>
+          <span id="chapterTitle">老机焕新</span>
+        </div>
+      </div>
+
+      <!-- ==================== SCENE 1: CLASSIC KINDLE REVIVAL ==================== -->
+      <section class="scene active" id="scene-0">
+        <div class="s1-layout">
+          <div style="position:relative;">
+            <div class="floating-callout" id="s1Callout" style="top:32px; right:-40px; opacity:0; transform:translateY(8px);">
+              老款 Kindle 也能真·沉浸满屏
+            </div>
+            <div class="kindle-classic">
+              <div class="kindle-recess">
+                <div class="kindle-screen">
+                  <div class="eink-page">
+                    <div class="chap-header"><span>活着 · 霞鹜文楷</span><span>21%</span></div>
+                    <div class="book-body" style="-webkit-text-stroke:0.35px #151716;">
+                      <p>我比现在年轻十岁的时候，获得了一个游手好闲的职业，去乡间收集民间歌谣。那一年的整个夏天，我如同一只乱飞的麻雀，游荡在知了和阳光充斥的村舍田野。</p>
+                      <p>有时候我会坐在晒谷场边的石阶上，听老人讲起几十年前的旧事，风把树影吹得轻轻摇晃。</p>
+                      <p>老款 Kindle 陪伴了我们十年，屏幕依然护眼耐看——缺的从来不是硬件，而是一个干净体面的微信读书全屏窗口。</p>
+                    </div>
+                    <div class="page-footer"><span>第 31 页</span><span>WebKit 版 · 满屏沉浸</span></div>
+                  </div>
+                  <div class="direct-page" id="s1Page2">
+                    <div class="eink-page">
+                      <div class="chap-header"><span>活着 · 霞鹜文楷</span><span>22%</span></div>
+                      <div class="book-body" style="-webkit-text-stroke:0.35px #151716;">
+                        <p class="no-indent">彻底去掉顶部状态栏与底部留白，让老款 Kindle 也能铺满整块屏幕安静读微信读书。</p>
+                        <p>自带常用字体与霞鹜文楷，支持导入自己喜欢的字体，还能随心微调字重、行距与页边距。</p>
+                        <p>保留书架、划线笔记与阅读进度同步，把陪伴多年的老 Kindle 重新变成趁手的随身纸书。</p>
+                      </div>
+                      <div class="page-footer"><span>第 32 页</span><span>WebKit 版 · 直接翻页</span></div>
+                    </div>
+                  </div>
+                  <div class="eink-quick-blink" id="s1Blink"></div>
+                  <div class="tap-ripple" id="s1Tap" style="left:82%; top:56%;"></div>
+                  <div class="media-slot" data-slot="s1"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="s1-copy">
+            <div class="s1-eyebrow">
+              <span class="accent-chip">低于 5.16.4 固件首选</span>
+              <span>KPW1 · KPW2 · KV · KPW3 · KO2 · 旧 KPW4/KO3</span>
+            </div>
+            <div class="s1-kicker">十年前的老 Kindle，别再拿去盖泡面了！</div>
+            <h1 class="s1-headline">
+              老款越狱 Kindle 专属<br>
+              <span class="underline">微信读书全屏美化版</span>
+            </h1>
+            <p class="s1-sub">
+              真·沉浸满屏、自带字体与霞鹜文楷、支持自定义字体，<br>
+              字重与排版全可微调，让老款 Kindle 重新拥有原生纸书般的阅读体验。
+            </p>
+            <div class="pill-row">
+              <div class="feature-pill dark">真·沉浸满屏</div>
+              <div class="feature-pill">支持自定义字体</div>
+              <div class="feature-pill">字重 / 排版全可调</div>
+              <div class="feature-pill">Oasis / Voyage 实体键</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SCENE 2: MESQUITE 897px BUG vs WEBKIT FULLSCREEN ==================== -->
+      <section class="scene" id="scene-1">
+        <div class="s2-layout">
+          <div class="scene-title-block">
+            <h2>老款 Kindle 原版网页版 vs 优化后效果</h2>
+            <p>告别顶栏遮挡与底部大片留白，完整释放老款墨水屏的每一寸阅读面积</p>
+          </div>
+
+          <div class="compare-grid">
+            <div class="compare-side">
+              <div class="compare-notes">
+                <div class="note-tag bad">
+                  <strong>× 顶部遮挡 + 底部留白</strong>
+                  <span>老款自带浏览器不仅顶部有状态栏与地址栏，底部还会空出一大截无法显示的留白区</span>
+                </div>
+                <div class="note-tag bad">
+                  <strong>× 笔画偏细 · 不能换字体</strong>
+                  <span>默认字体在老屏幕上偏细发淡，也无法切换自己喜欢的字体</span>
+                </div>
+                <div class="note-tag bad">
+                  <strong>× 排版受限 · 引号易挤叠</strong>
+                  <span>行距边距难以细调，KPW1 上中文弯单引号还容易挤叠溢出</span>
+                </div>
+              </div>
+
+              <div class="kindle-classic compact">
+                <div class="kindle-recess">
+                  <div class="kindle-screen">
+                    <div class="stock-statusbar">
+                      <span>10:24</span>
+                      <span>Wi-Fi · 82%</span>
+                    </div>
+                    <div class="stock-toolbar">
+                      <span>◀</span><span>▶</span>
+                      <div class="stock-url">r.qq.com/ink</div>
+                      <span>×</span>
+                    </div>
+                    <div class="eink-page" style="top:66px; bottom:74px; padding:12px 12px; font-family:var(--sans); color:#555;">
+                      <div class="book-body" style="font-size:15.5px; line-height:1.42; font-weight:300;">
+                        <p class="no-indent" style="margin-bottom:8px;">老款 Kindle 自带浏览器除了顶部一大条状态栏与地址栏，页面高度还被限制，底边始终空出一大截。</p>
+                        <p class="no-indent">正文被压在狭小区域里，默认笔画偏细发淡，也不能切换自己喜欢的字体。</p>
+                      </div>
+                    </div>
+                    <div class="mesquite-deadzone">
+                      <span>老版浏览器底部留白区</span>
+                      <small>仅用到约 87% 屏幕高度</small>
+                    </div>
+                    <div class="media-slot" data-slot="s2-before"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="vs-badge">VS</div>
+
+            <div class="compare-side">
+              <div class="kindle-classic compact">
+                <div class="kindle-recess">
+                  <div class="kindle-screen">
+                    <div class="eink-page">
+                      <div class="chap-header"><span>活着 · 全屏沉浸阅读</span><span>21%</span></div>
+                      <div class="book-body" style="font-size:18px; line-height:1.62; -webkit-text-stroke:0.35px #151716;">
+                        <p>彻底消除顶部状态栏、地址栏与底部留白，正文与工具栏紧贴屏幕上下边缘，老 Kindle 也能铺满整块屏幕。</p>
+                        <p>自带宋体、黑体（及部分机型楷体）与随包霞鹜文楷，还能导入自己喜欢的字体并精细加粗字重。</p>
+                        <p>保留微信读书书架、笔记与进度同步，打开即可沉浸阅读。</p>
+                      </div>
+                      <div class="page-footer"><span>第 31 页</span><span>WebKit 全屏版</span></div>
+                    </div>
+                    <div class="full-dim-pill">100% 铺满整屏</div>
+                    <div class="media-slot" data-slot="s2-after"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="compare-notes">
+                <div class="note-tag good">
+                  <strong>✓ 真·铺满整屏</strong>
+                  <span>隐藏顶部栏并彻底消除底部留白，正文与工具栏紧贴屏幕底边</span>
+                </div>
+                <div class="note-tag good">
+                  <strong>✓ 自定义字体 + 字重加粗</strong>
+                  <span>自带系统字体与霞鹜文楷，还能导入喜爱的字体并调节 0–5 档字重</span>
+                </div>
+                <div class="note-tag good">
+                  <strong>✓ 排版微调 + 老机细节优化</strong>
+                  <span>行距缩进边距全可调，修复 KPW1 弯引号问题，支持实体翻页键</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SCENE 3: FONTS & KUAL CONVERTER ==================== -->
+      <section class="scene" id="scene-2">
+        <div class="split-layout">
+          <div class="kindle-classic">
+            <div class="kindle-recess">
+              <div class="kindle-screen">
+                <div class="eink-page" style="padding:20px 20px;">
+                  <div class="chap-header"><span>活着 · 字体分页预览</span><span>22%</span></div>
+                  <div class="book-body" id="s3BookBody" style="font-size:19px; line-height:1.58; font-family:var(--sans);">
+                    <p>清晨的薄雾尚未散去，田埂上的露水沾湿了鞋面，远处的炊烟缓缓升起。</p>
+                    <p>老 Kindle 也能像新款一样，自由切换温润的霞鹜文楷和自备字体。</p>
+                  </div>
+                  <div class="page-footer"><span>点击字体行可在正文实时预览</span><span>22%</span></div>
+                </div>
+
+                <!-- Authentic Paginated Font Specimen Panel -->
+                <div class="wb-panel open">
+                  <div class="wb-head">
+                    <div><span class="wb-btn">返回</span></div>
+                    <div class="wb-head-title" id="s3PageTitle">字体 1 / 2</div>
+                    <div class="wb-head-r"><span class="wb-btn active">应用排版</span></div>
+                  </div>
+                  <div class="wb-font-list" id="s3ListP1">
+                    <div class="wb-font-item" id="fiOrig">
+                      <span class="wb-font-mark"></span>
+                      <span class="wb-font-name"><b>原版</b><small>微信读书</small></span>
+                      <span class="wb-font-sample" style="font-family:var(--sans); font-weight:300;">春风明月</span>
+                    </div>
+                    <div class="wb-font-item" id="fiWenkai">
+                      <span class="wb-font-mark"></span>
+                      <span class="wb-font-name"><b>霞鹜文楷</b><small class="tag-cached">已转换</small></span>
+                      <span class="wb-font-sample" style="font-family:var(--kai);">春风明月</span>
+                    </div>
+                    <div class="wb-font-item" id="fiSong">
+                      <span class="wb-font-mark"></span>
+                      <span class="wb-font-name"><b>宋体</b><small>系统字体</small></span>
+                      <span class="wb-font-sample" style="font-family:var(--serif);">春风明月</span>
+                    </div>
+                    <div class="wb-font-item" id="fiHei">
+                      <span class="wb-font-mark"></span>
+                      <span class="wb-font-name"><b>黑体</b><small>系统字体</small></span>
+                      <span class="wb-font-sample" style="font-family:var(--sans); font-weight:700;">春风明月</span>
+                    </div>
+                  </div>
+                  <div class="wb-font-list" id="s3ListP2" style="display:none;">
+                    <div class="wb-font-item" id="fiMine1">
+                      <span class="wb-font-mark"></span>
+                      <span class="wb-font-name"><b>方正清刻本悦宋</b><small class="tag-mine">我的字体</small></span>
+                      <span class="wb-font-sample" style="font-family:var(--serif); font-weight:600;">春风明月</span>
+                    </div>
+                    <div class="wb-font-item" id="fiMine2">
+                      <span class="wb-font-mark"></span>
+                      <span class="wb-font-name"><b>自备楷体</b><small>扩展字体</small></span>
+                      <span class="wb-font-sample" style="font-family:var(--kai); font-weight:600;">春风明月</span>
+                    </div>
+                    <div class="wb-font-item">
+                      <span class="wb-font-mark"></span>
+                      <span class="wb-font-name"><b>思源宋体</b><small class="tag-cached">已转换</small></span>
+                      <span class="wb-font-sample" style="font-family:var(--serif); font-weight:700;">春风明月</span>
+                    </div>
+                  </div>
+                  <div class="wb-font-pages">
+                    <span class="wb-btn" id="s3BtnPrev" style="display:none;">上一页</span>
+                    <span class="wb-btn" id="s3BtnNext">下一页</span>
+                  </div>
+                </div>
+                <div class="media-slot" data-slot="s3-fonts"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="right-col">
+            <h2>老机同样字体自由：自带字体 + 自定义字体</h2>
+            <p class="lead">开箱即可用设备自带宋体/黑体/楷体与霞鹜文楷，喜欢的字体丢进 fonts/ 就能选</p>
+
+            <div class="card-grid-2">
+              <div class="feat-card" id="s3Card0">
+                <span class="tag">开箱即用</span>
+                <h3>系统字体 + 随包霞鹜文楷</h3>
+                <p>直接选用设备自带宋体、黑体（及对应机型楷体），同时随包附带霞鹜文楷，装好即用。</p>
+              </div>
+              <div class="feat-card" id="s3Card1">
+                <span class="tag">支持自定义字体</span>
+                <h3>TTF / OTF 直放（兼容旧 WOFF）</h3>
+                <p>将喜欢的 TTF / OTF 字体放进根目录 <code>fonts/</code> 就能在「我的字体」选用，也兼容旧版 WOFF。</p>
+              </div>
+              <div class="feat-card" id="s3Card2">
+                <span class="tag">分页样张</span>
+                <h3>「排版 → 字体」点按即预览</h3>
+                <p>每页展示 4 款字体与「春风明月」真实样张，点按即时预览正文，未应用自动撤销。</p>
+              </div>
+              <div class="feat-card" id="s3Card3">
+                <span class="tag">可选加速</span>
+                <h3>KUAL 一键「转换本地字体」</h3>
+                <p>放入新字体后可在 KUAL 里一键转换优化，提升老款 Kindle 加载与翻页速度。</p>
+              </div>
+            </div>
+
+            <div class="kual-convert-box">
+              <div class="kual-convert-head">
+                <span>KUAL → WeRead Beauty · WebKit → 转换本地字体</span>
+                <span class="kual-status-mono" id="kualStatus">Scanning fonts/ ...</span>
+              </div>
+              <div class="kual-bar-bg">
+                <div class="kual-bar-fill" id="kualBarFill"></div>
+              </div>
+              <div class="kual-convert-foot">
+                <span>屏幕左上角实时显示进度 · 随包霞鹜文楷无需手动转换</span>
+                <span>转换完成后直接显示「已转换」</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SCENE 4: OLD-KINDLE CRAFT & TYPOGRAPHY ==================== -->
+      <section class="scene" id="scene-3">
+        <div class="split-layout">
+          <div class="kindle-classic">
+            <div class="kindle-recess">
+              <div class="kindle-screen">
+                <div class="eink-page" style="padding:20px 20px;">
+                  <div class="chap-header"><span>活着 · 排版精调</span><span>22%</span></div>
+                  <div class="book-body" id="s4BookBody" style="font-size:19px; line-height:1.5; font-family:var(--kai);">
+                    <p class="no-indent" id="s4P1">老人笑着说：‘人是为了活着本身而活着的，而不是为了活着之外的任何事物所活着。’</p>
+                    <p class="no-indent" id="s4P2">阳光穿过老屋的木窗格子，把字迹映得黑实温润，翻页干脆利落。</p>
+                  </div>
+                  <div class="page-footer"><span>直接翻页 · 无拖沓模拟帧</span><span>22%</span></div>
+                </div>
+
+                <!-- Authentic WebKit Main Panel (No hardware/sim wipe rows) -->
+                <div class="wb-panel" id="s4Panel">
+                  <div class="wb-head">
+                    <div><span class="wb-btn" id="s4BtnApply">完成</span></div>
+                    <div class="wb-head-title">排版设置</div>
+                    <div class="wb-head-r"><span class="wb-btn">关闭美化</span></div>
+                  </div>
+                  <div class="wb-body">
+                    <div class="wb-row">
+                      <div class="wb-label">字体</div>
+                      <div class="wb-controls"><span class="wb-btn">霞鹜文楷 &nbsp;›</span></div>
+                    </div>
+                    <div class="wb-row">
+                      <div class="wb-label">字重</div>
+                      <div class="wb-controls">
+                        <span class="wb-btn">−</span>
+                        <span class="wb-val" id="s4ValWeight">0</span>
+                        <span class="wb-btn" id="s4BtnWeightPlus">+</span>
+                      </div>
+                    </div>
+                    <div class="wb-row">
+                      <div class="wb-label">行距</div>
+                      <div class="wb-controls">
+                        <span class="wb-btn">−</span>
+                        <span class="wb-val" id="s4ValLine">1.5 倍</span>
+                        <span class="wb-btn">+</span>
+                      </div>
+                    </div>
+                    <div class="wb-row">
+                      <div class="wb-label">段间距</div>
+                      <div class="wb-controls">
+                        <span class="wb-btn">−</span>
+                        <span class="wb-val">1.0 字</span>
+                        <span class="wb-btn">+</span>
+                      </div>
+                    </div>
+                    <div class="wb-row">
+                      <div class="wb-label">段首缩进</div>
+                      <div class="wb-controls">
+                        <span class="wb-btn active" id="s4IndentOff">原版</span>
+                        <span class="wb-btn" id="s4IndentOn">两格</span>
+                      </div>
+                    </div>
+                    <div class="wb-row">
+                      <div class="wb-label">边距</div>
+                      <div class="wb-controls">
+                        <span class="wb-btn">−</span>
+                        <span class="wb-val">10 pt</span>
+                        <span class="wb-btn">+</span>
+                      </div>
+                    </div>
+                    <div class="wb-row">
+                      <div class="wb-label">导航</div>
+                      <div class="wb-controls">
+                        <span class="wb-btn">全刷</span>
+                        <span class="wb-btn">回书架</span>
+                        <span class="wb-btn">退出到 Kindle</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="media-slot" data-slot="s4-panel"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="right-col">
+            <h2>纸书级排版微调 + 老机细节打磨</h2>
+            <p class="lead">点击底部工具栏「排版」随时调节，点右上角「关闭美化」一键恢复原版</p>
+
+            <div class="card-grid-2">
+              <div class="feat-card" id="s4Card0">
+                <span class="tag">0–5 档字重</span>
+                <h3>拯救老屏笔画偏细发淡</h3>
+                <p>细腻描边加粗配合行距（1.2–2.2 倍）、段距、两格缩进与边距，老屏幕一样清晰锐利。</p>
+              </div>
+              <div class="feat-card" id="s4Card1">
+                <span class="tag">KPW1 专项修正</span>
+                <h3>修复中文弯单引号溢出</h3>
+                <p>自动修正 KPW1 上中文弯单引号 ‘ ’ 挤叠溢出的老问题，关闭美化也能保持整齐。</p>
+              </div>
+              <div class="feat-card" id="s4Card2">
+                <span class="tag">清爽翻页 + 实体键</span>
+                <h3>直接翻页 · 支持实体翻页键</h3>
+                <p>老机型采用干脆利落的直接翻页不卡顿；支持 Oasis（上键下翻）与 Voyage 实体翻页键。</p>
+              </div>
+              <div class="feat-card" id="s4Card3">
+                <span class="tag">弱网省心</span>
+                <h3>自动唤网 + 断网自动重试</h3>
+                <p>无线开启但断连时自动请求联网，遇临时网络波动会自动重试，看书更省心。</p>
+              </div>
+            </div>
+
+            <div class="detail-strip">
+              <div class="mini-showcase">
+                <div class="mini-showcase-title">
+                  <span>KPW1 弯单引号量字修正</span>
+                  <span style="color:var(--accent);">35px 实测对齐</span>
+                </div>
+                <div class="quote-compare">
+                  <div class="quote-box bad">
+                    <div>说：<span class="quote-squish">‘活</span>着’</div>
+                    <small>× 原版仅预留 10px 挤叠</small>
+                  </div>
+                  <div class="quote-box good">
+                    <div>说：‘活着’</div>
+                    <small>✓ 自动补齐 35px 齐整</small>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mini-showcase">
+                <div class="mini-showcase-title"><span>字重加粗对比</span><span style="color:var(--ink-muted);">0–5 档</span></div>
+                <div class="weight-mini-row">
+                  <div class="weight-sample" id="ws0"><div class="glyph">明月</div><div class="cap">0 档</div></div>
+                  <div class="weight-sample" id="ws3"><div class="glyph" style="-webkit-text-stroke:0.45px #151716;">明月</div><div class="cap">3 档</div></div>
+                  <div class="weight-sample" id="ws5"><div class="glyph" style="-webkit-text-stroke:0.9px #151716;">明月</div><div class="cap">5 档</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SCENE 5: SANDBOX SECURITY & GESTURE EXIT ==================== -->
+      <section class="scene" id="scene-4">
+        <div class="split-layout">
+          <div class="kindle-classic">
+            <div class="kindle-recess">
+              <div class="kindle-screen">
+                <div class="eink-page">
+                  <div class="chap-header"><span>活着 · 全屏沉浸阅读</span><span>23%</span></div>
+                  <div class="book-body" style="-webkit-text-stroke:0.35px #151716;">
+                    <p>全屏界面零遮挡，阅读时没有任何常驻悬浮按钮干扰视线。</p>
+                    <p>任意页面长按屏幕左上角约 1.2 秒，底部即刻弹出临时菜单，一键回书架或退出到 Kindle。</p>
+                    <p>也可以点击底部「排版 → 导航」随时全刷清残影或退出，自动恢复 Kindle 主页。</p>
+                  </div>
+                  <div class="page-footer"><span>第 34 页</span><span>全屏零遮挡</span></div>
+                </div>
+
+                <div class="hold-ring" id="s5HoldRing">
+                  <svg viewBox="0 0 80 80">
+                    <circle cx="40" cy="40" r="32" fill="rgba(31,98,87,0.14)" stroke="rgba(31,98,87,0.28)" stroke-width="5"/>
+                    <circle id="s5HoldArc" cx="40" cy="40" r="32" fill="none" stroke="#1f6257" stroke-width="5" stroke-dasharray="201" stroke-dashoffset="201" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <div class="hold-label" id="s5HoldLabel">长按左上角 1.2s</div>
+
+                <div class="temp-sheet" id="s5Sheet">
+                  <div class="temp-sheet-title">快捷导航</div>
+                  <div class="temp-sheet-btns">
+                    <div class="temp-sheet-btn">收起</div>
+                    <div class="temp-sheet-btn">回书架</div>
+                    <div class="temp-sheet-btn" id="s5BtnQuit">退出到 Kindle</div>
+                  </div>
+                </div>
+
+                <div class="kindle-home" id="s5Home">
+                  <div class="restored-status">
+                    <span>10:38</span>
+                    <span>Wi-Fi · 81%</span>
+                    <div class="restored-highlight"></div>
+                  </div>
+                  <div class="kindle-home-body">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                      <strong style="font-size:14.5px;">Kindle 图书馆</strong>
+                      <span style="font-size:11px; color:var(--accent); font-weight:700; background:var(--accent-soft); padding:3px 8px; border-radius:999px;">✓ 临时目录已清理</span>
+                    </div>
+                    <div class="home-books">
+                      <div class="mini-cover"><span>KUAL</span><small>WeRead WebKit</small></div>
+                      <div class="mini-cover"><span>活着</span><small>本地书</small></div>
+                      <div class="mini-cover"><span>三体</span><small>已读 70%</small></div>
+                      <div class="mini-cover"><span>围城</span><small>本地书</small></div>
+                      <div class="mini-cover"><span>白夜行</span><small>已读 45%</small></div>
+                      <div class="mini-cover"><span>红楼梦</span><small>未读</small></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="media-slot" data-slot="s5-exit"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="right-col">
+            <h2>全屏零遮挡，手势与菜单随时退出</h2>
+            <div class="info-stack">
+              <div class="info-item" id="s5Info0">
+                <div class="info-icon">1</div>
+                <div>
+                  <h3>长按左上角 1.2 秒呼出临时菜单</h3>
+                  <p>全屏界面无任何常驻悬浮按钮；登录页、书架、书内任意页面长按左上角弹出「收起 / 回书架 / 退出到 Kindle」，滑动自动取消防误触。</p>
+                </div>
+              </div>
+              <div class="info-item" id="s5Info1">
+                <div class="info-icon">2</div>
+                <div>
+                  <h3>底部「排版 → 导航」也有快捷菜单</h3>
+                  <p>看书时也可以直接点底部工具栏「排版」，在面板最底部的「导航」栏里一键「全刷」清残影、「回书架」或「退出到 Kindle」。</p>
+                </div>
+              </div>
+              <div class="info-item" id="s5Info2">
+                <div class="info-icon">3</div>
+                <div>
+                  <h3>不改动原版浏览器 · 多重退出兜底</h3>
+                  <p>也可在 KUAL 点「退出 WeRead Beauty」；休眠或插 USB 同样安全退出。采用独立临时会话不干扰原浏览器（退出后自动清理，下次重进扫码即可）。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SCENE 6: 4-STEP INSTALL ==================== -->
+      <section class="scene" id="scene-5">
+        <div class="col-layout">
+          <div class="scene-title-block">
+            <h2>4 步上手：单目录安装，不改动原版浏览器</h2>
+            <p>下载解压放进 extensions 即可使用，卸载只需删掉这一个文件夹</p>
+          </div>
+
+          <div class="steps-grid">
+            <div class="step-card" id="s6Step0">
+              <div class="step-num">01</div>
+              <h3>解压安装包</h3>
+              <p>下载 <strong>WebKit 版</strong> 压缩包并解压，得到唯一插件目录。</p>
+              <div class="code-chip">WeRead-Beauty-WebKit-*.zip<br>→ weread-kpw1-webkit/</div>
+            </div>
+            <div class="step-card" id="s6Step1">
+              <div class="step-num">02</div>
+              <h3>拷入 extensions</h3>
+              <p>把目录放进 <code>extensions/</code>；自备 TTF/OTF 放根目录 <code>fonts/</code>（旧 WOFF 放扩展下 <code>fonts/</code>）。</p>
+              <div class="code-chip">Kindle/extensions/weread-kpw1-webkit<br>Kindle/fonts/*.ttf (可选)</div>
+            </div>
+            <div class="step-card" id="s6Step2">
+              <div class="step-num">03</div>
+              <h3>弹出并连 Wi-Fi</h3>
+              <p>安全弹出 Kindle 并提前连好 Wi-Fi（从旧版升级直接合并覆盖，保留原有 WOFF）。</p>
+              <div class="code-chip">安全弹出设备<br>提前连接 Wi-Fi</div>
+            </div>
+            <div class="step-card" id="s6Step3">
+              <div class="step-num">04</div>
+              <h3>KUAL 一键启动</h3>
+              <p>打开 <strong>KUAL → WeRead Beauty · WebKit</strong>，点「启动全屏阅读」微信扫码即看！</p>
+              <div class="code-chip">启动全屏阅读 / 转换本地字体<br>内置霞鹜文楷开箱可用</div>
+            </div>
+          </div>
+
+          <div class="finder-strip">
+            <div class="folder-box">
+              <div class="folder-ico"></div>
+              <div>
+                <strong>weread-kpw1-webkit/</strong>
+                <span>单目录插件 · 随包附带霞鹜文楷</span>
+              </div>
+            </div>
+            <div class="drag-track">
+              <div class="flying-folder" id="s6Flying">📁 weread-kpw1-webkit</div>
+            </div>
+            <div class="folder-box" id="s6TargetFolder">
+              <div class="folder-ico" style="background:var(--accent);"></div>
+              <div>
+                <strong>Kindle / extensions /</strong>
+                <span>不改动原版浏览器 · 单目录安装卸载</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="trust-bar">
+            <span>✓ 不改动原版系统浏览器</span>
+            <span class="sep">|</span>
+            <span>✓ 覆盖 KPW1 / KPW2 / KV / KPW3 / KO2 等多款老机型</span>
+            <span class="sep">|</span>
+            <span>✓ 日志不记录正文、页码与账号信息</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SCENE 7: FIRMWARE GUIDE & OUTRO ==================== -->
+      <section class="scene" id="scene-6">
+        <div class="col-layout">
+          <div class="scene-title-block">
+            <h2>选包对照：先查 Kindle 设备信息里的固件号！</h2>
+            <p>低于 5.16.4 认准 WebKit 版，5.16.4 及以上认准 Chromium 版</p>
+          </div>
+
+          <div class="outro-grid">
+            <div class="outro-card">
+              <div class="outro-badge">本期主角 · WebKit 版</div>
+              <h3>固件低于 5.16.4 首选（老机救星）</h3>
+              <ul class="check-list">
+                <li><span class="bullet">✓</span><span><strong>覆盖机型</strong>：KPW1（5.6.1.1）、KPW2、Voyage（KV）、KPW3、KO2，以及旧固件 KPW4 / KO3</span></li>
+                <li><span class="bullet">✓</span><span><strong>前置环境</strong>：已越狱 + <strong>KUAL</strong> + 已安装 <strong>KOReader</strong>（看书时不用打开）</span></li>
+                <li><span class="bullet">✓</span><span><strong>亮点总结</strong>：真·沉浸满屏 + 自带字体与霞鹜文楷 + 自定义字体 + 字重排版微调 + 实体键适配</span></li>
+              </ul>
+            </div>
+
+            <div class="outro-card next">
+              <div class="outro-badge">姐妹篇 · 新固件 &amp; 未越狱</div>
+              <h3>5.16.4+ 选 Chromium 版！</h3>
+              <ul class="check-list">
+                <li><span class="bullet">→</span><span><strong>新固件越狱机（5.16.4 及以上）</strong>：请看姐妹篇 <strong>Chromium 版</strong>（支持原生翻页动画、自定义字体与精细排版）！</span></li>
+                <li><span class="bullet">→</span><span><strong>未越狱 Kindle（含 KPW1）</strong>：也提供局域网 Docker / 电脑部署方案，浏览器打开即可美化排版。</span></li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="cta-banner">
+            <div class="cta-left">
+              <h4>让陪伴十年的老 Kindle，重新装满好书</h4>
+              <p>安装包与固件样本对照表见简介/置顶评论 · 评论区晒晒你的老 Kindle 型号和服役几年了！</p>
+            </div>
+            <div class="bili-actions">
+              <div class="bili-pill">👍 点赞</div>
+              <div class="bili-pill">🪙 投币</div>
+              <div class="bili-pill">⭐ 收藏</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Subtitle Bar -->
+      <div class="subtitle-wrap" id="subtitleWrap">
+        <div class="subtitle-text" id="subtitleText"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local Real-Footage Replacement Drawer -->
+  <div class="media-drawer" id="mediaDrawer">
+    <h4>
+      <span>实拍素材替换槽位（WebKit 版）</span>
+      <button class="d-btn" id="closeDrawer">关闭</button>
+    </h4>
+    <p>拍完老款 Kindle（如 KPW1/KPW3/KV/KO2）真机短片后，本地选入 mp4/mov/jpg 即可嵌入画面预览，按 H 隐藏控制栏录屏。</p>
+    <div class="slot-item">
+      <span>槽位 1 · 老机满屏直接翻页</span>
+      <div><label class="d-btn" for="f-s1">选文件</label><input id="f-s1" type="file" accept="video/*,image/*" data-slot="s1"></div>
+    </div>
+    <div class="slot-item">
+      <span>槽位 2A · 原版浏览器对比</span>
+      <div><label class="d-btn" for="f-s2a">选文件</label><input id="f-s2a" type="file" accept="video/*,image/*" data-slot="s2-before"></div>
+    </div>
+    <div class="slot-item">
+      <span>槽位 2B · WebKit 全屏对比</span>
+      <div><label class="d-btn" for="f-s2b">选文件</label><input id="f-s2b" type="file" accept="video/*,image/*" data-slot="s2-after"></div>
+    </div>
+    <div class="slot-item">
+      <span>槽位 3 · 字体分页样张切换</span>
+      <div><label class="d-btn" for="f-s3">选文件</label><input id="f-s3" type="file" accept="video/*,image/*" data-slot="s3-fonts"></div>
+    </div>
+    <div class="slot-item">
+      <span>槽位 4 · 排版面板与弯引号特写</span>
+      <div><label class="d-btn" for="f-s4">选文件</label><input id="f-s4" type="file" accept="video/*,image/*" data-slot="s4-panel"></div>
+    </div>
+    <div class="slot-item">
+      <span>槽位 5 · 长按退出返回图书馆</span>
+      <div><label class="d-btn" for="f-s5">选文件</label><input id="f-s5" type="file" accept="video/*,image/*" data-slot="s5-exit"></div>
+    </div>
+    <button class="d-btn" id="clearMedia">清空实拍素材（还原纯动画）</button>
+  </div>
+
+  <!-- Director Control Bar -->
+  <div class="director-bar" id="directorBar">
+    <div class="director-row">
+      <button class="d-btn active" id="btnPlay">暂停 (Space)</button>
+      <button class="d-btn" id="btnRestart">重播 (R)</button>
+      <div class="d-time" id="timeDisplay">00:00 / 01:14</div>
+      <div class="timeline" id="timeline"><div class="timeline-fill" id="timelineFill"></div></div>
+      <button class="d-btn active" id="btnSub">字幕: 开 (S)</button>
+      <button class="d-btn" id="btnSfx">音效: 关 (M)</button>
+      <button class="d-btn" id="btnMedia">替换实拍素材</button>
+      <button class="d-btn" id="btnHide">录屏隐藏 (H)</button>
+    </div>
+    <div class="director-row">
+      <div class="scene-pills" id="scenePills"></div>
+    </div>
+  </div>
+
+  <div class="toast-hint" id="toastHint">已进入纯净录屏模式 · 按 H 恢复控制栏</div>
+
+  <script>
+    (function () {
+      const SCENES = [
+        { id: 0, start: 0,  end: 10, title: '老机焕新' },
+        { id: 1, start: 10, end: 22, title: '满屏对比' },
+        { id: 2, start: 22, end: 36, title: '字体自由' },
+        { id: 3, start: 36, end: 48, title: '排版与细节' },
+        { id: 4, start: 48, end: 57, title: '手势与退出' },
+        { id: 5, start: 57, end: 66, title: '4步安装' },
+        { id: 6, start: 66, end: 74, title: '选包与联动' }
+      ];
+      const TOTAL = 74;
+
+      const SUBTITLES = [
+        { s: 0.0,  e: 4.8,  t: '十年前的 KPW1、KPW2、KPW3 和 Voyage 别再拿去盖泡面了！' },
+        { s: 4.8,  e: 10.0, t: '这是老款越狱 Kindle 专属的微信读书全屏美化版：真满屏、支持自定义字体、字重与排版全可调。' },
+        { s: 10.0, e: 16.0, t: '老款 Kindle 原版网页版不仅顶部有状态栏和地址栏，底部还会空出一大截，默认笔画偏细也不能换字体。' },
+        { s: 16.0, e: 22.0, t: '装上 WebKit 版后彻底消除顶栏和底部留白，完整铺满整块墨水屏，阅读体验焕然一新。' },
+        { s: 22.0, e: 26.8, t: '开箱就能用设备自带的宋体、黑体与随包附带的霞鹜文楷，在「排版 → 字体」样张里点按即预览。' },
+        { s: 26.8, e: 31.4, t: '想换自己喜欢的字体，直接把 TTF 或 OTF 放进 Kindle 根目录 fonts 文件夹就行，也兼容旧版 WOFF。' },
+        { s: 31.4, e: 36.0, t: '放入新字体后，在 KUAL 里点「转换本地字体」还能自动优化加载与翻页速度。' },
+        { s: 36.0, e: 41.5, t: '点底部「排版」可调 0 到 5 档字重解决老屏发淡，还专门修复了 KPW1 中文弯单引号挤叠的问题。' },
+        { s: 41.5, e: 48.0, t: '翻页干脆直接不拖沓，支持 Oasis 和 Voyage 实体翻页键，遇到临时网络波动也会自动重试。' },
+        { s: 48.0, e: 52.8, t: '全屏界面没有任何常驻遮挡：任意页面长按左上角约 1.2 秒就能弹出临时菜单，随时回书架或退出。' },
+        { s: 52.8, e: 57.0, t: '书内也可以点底部「排版 → 导航」快捷全刷或退出；不改动原版浏览器，休眠或插 USB 也能安全兜底。' },
+        { s: 57.0, e: 61.8, t: '安装只要 4 步：解压 weread-kpw1-webkit 放进 extensions，自定义字体放进 fonts，提前连好 Wi-Fi。' },
+        { s: 61.8, e: 66.0, t: '在 KUAL 点「启动全屏阅读」微信扫码就能看，单目录安装卸载，不改动系统原版浏览器。' },
+        { s: 66.0, e: 70.2, t: '选包看固件号：低于 5.16.4 选 WebKit 版，前置只需已越狱、KUAL 与已安装 KOReader（看书不用打开）。' },
+        { s: 70.2, e: 74.0, t: '5.16.4 及以上的新机型请看姐妹篇 Chromium 版！点赞三连，评论区晒晒你的老 Kindle 战了几年！' }
+      ];
+
+      const stage = document.getElementById('stage');
+      const params = new URLSearchParams(window.location.search);
+      const renderMode = params.get('render') === '1';
+      if (renderMode) document.body.classList.add('render-mode');
+
+      function fitStage() {
+        if (renderMode) return;
+        const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+        stage.style.transform = 'scale(' + scale + ')';
+      }
+      window.addEventListener('resize', fitStage);
+      fitStage();
+
+      const pillsEl = document.getElementById('scenePills');
+      const pillButtons = SCENES.map((sc, idx) => {
+        const b = document.createElement('button');
+        b.className = 'scene-pill' + (idx === 0 ? ' active' : '');
+        b.textContent = '0' + (idx + 1) + ' ' + sc.title;
+        b.onclick = () => seekTo(sc.start + 0.02);
+        pillsEl.appendChild(b);
+        return b;
+      });
+
+      let sfxEnabled = false;
+      let audioCtx = null;
+      let lastTriggerKey = '';
+      function playTick(type) {
+        if (!sfxEnabled || renderMode) return;
+        try {
+          if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = type === 'turn' ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(type === 'turn' ? 320 : 520, now);
+          osc.frequency.exponentialRampToValueAtTime(type === 'turn' ? 160 : 260, now + 0.06);
+          gain.gain.setValueAtTime(0.045, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+          osc.connect(gain); gain.connect(audioCtx.destination);
+          osc.start(now); osc.stop(now + 0.08);
+        } catch (e) {}
+      }
+      function triggerOnce(key, type) {
+        if (lastTriggerKey !== key) { lastTriggerKey = key; playTick(type); }
+      }
+
+      const sceneEls = SCENES.map(s => document.getElementById('scene-' + s.id));
+      const chapterBadge = document.getElementById('chapterBadge');
+      const chapterTitle = document.getElementById('chapterTitle');
+      const subtitleWrap = document.getElementById('subtitleWrap');
+      const subtitleText = document.getElementById('subtitleText');
+      const timeDisplay = document.getElementById('timeDisplay');
+      const timelineFill = document.getElementById('timelineFill');
+      const btnPlay = document.getElementById('btnPlay');
+      const btnSub = document.getElementById('btnSub');
+      const btnSfx = document.getElementById('btnSfx');
+      const directorBar = document.getElementById('directorBar');
+      const toastHint = document.getElementById('toastHint');
+
+      // Scene refs
+      const s1Page2 = document.getElementById('s1Page2');
+      const s1Blink = document.getElementById('s1Blink');
+      const s1Tap = document.getElementById('s1Tap');
+      const s1Callout = document.getElementById('s1Callout');
+
+      const s3BookBody = document.getElementById('s3BookBody');
+      const s3PageTitle = document.getElementById('s3PageTitle');
+      const s3ListP1 = document.getElementById('s3ListP1');
+      const s3ListP2 = document.getElementById('s3ListP2');
+      const s3BtnPrev = document.getElementById('s3BtnPrev');
+      const s3BtnNext = document.getElementById('s3BtnNext');
+      const fiOrig = document.getElementById('fiOrig');
+      const fiWenkai = document.getElementById('fiWenkai');
+      const fiSong = document.getElementById('fiSong');
+      const fiMine1 = document.getElementById('fiMine1');
+      const fiMine2 = document.getElementById('fiMine2');
+      const s3Cards = [0,1,2,3].map(i => document.getElementById('s3Card' + i));
+      const kualStatus = document.getElementById('kualStatus');
+      const kualBarFill = document.getElementById('kualBarFill');
+
+      const s4Panel = document.getElementById('s4Panel');
+      const s4BookBody = document.getElementById('s4BookBody');
+      const s4Ps = [document.getElementById('s4P1'), document.getElementById('s4P2')];
+      const s4ValWeight = document.getElementById('s4ValWeight');
+      const s4BtnWeightPlus = document.getElementById('s4BtnWeightPlus');
+      const s4ValLine = document.getElementById('s4ValLine');
+      const s4IndentOff = document.getElementById('s4IndentOff');
+      const s4IndentOn = document.getElementById('s4IndentOn');
+      const s4BtnApply = document.getElementById('s4BtnApply');
+      const s4Cards = [0,1,2,3].map(i => document.getElementById('s4Card' + i));
+      const ws = { 0: document.getElementById('ws0'), 3: document.getElementById('ws3'), 5: document.getElementById('ws5') };
+
+      const s5HoldRing = document.getElementById('s5HoldRing');
+      const s5HoldArc = document.getElementById('s5HoldArc');
+      const s5HoldLabel = document.getElementById('s5HoldLabel');
+      const s5Sheet = document.getElementById('s5Sheet');
+      const s5BtnQuit = document.getElementById('s5BtnQuit');
+      const s5Home = document.getElementById('s5Home');
+      const s5Infos = [0,1,2].map(i => document.getElementById('s5Info' + i));
+
+      const s6Steps = [0,1,2,3].map(i => document.getElementById('s6Step' + i));
+      const s6Flying = document.getElementById('s6Flying');
+      const s6Target = document.getElementById('s6TargetFolder');
+
+      function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+      function easeOutCubic(x) { return 1 - Math.pow(1 - clamp(x, 0, 1), 3); }
+      function fmt(sec) {
+        const s = Math.floor(sec);
+        return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+      }
+
+      function applyRipple(el, localT, startT) {
+        const dt = localT - startT;
+        if (dt >= 0 && dt < 0.6) {
+          const p = dt / 0.6;
+          el.style.opacity = String(1 - p);
+          el.style.transform = 'translate(-50%, -50%) scale(' + (0.45 + p * 0.95).toFixed(2) + ')';
+        } else {
+          el.style.opacity = '0';
+        }
+      }
+
+      function setSelectedFontRow(elList, activeEl, pulseEl) {
+        elList.forEach(el => {
+          const isSel = el === activeEl;
+          el.classList.toggle('selected', isSel);
+          el.classList.toggle('pulse-row', el === pulseEl);
+          el.querySelector('.wb-font-mark').textContent = isSel ? '已选' : '';
+        });
+      }
+
+      function renderAt(t) {
+        let cur = SCENES[0];
+        for (const sc of SCENES) {
+          if (t >= sc.start && t < sc.end) { cur = sc; break; }
+          if (t >= TOTAL) cur = SCENES[SCENES.length - 1];
+        }
+
+        sceneEls.forEach((el, idx) => el.classList.toggle('active', idx === cur.id));
+        pillButtons.forEach((b, idx) => b.classList.toggle('active', idx === cur.id));
+        chapterBadge.querySelector('.num').textContent = '0' + (cur.id + 1) + ' / 0' + SCENES.length;
+        chapterTitle.textContent = cur.title;
+
+        let sub = '';
+        for (const item of SUBTITLES) {
+          if (t >= item.s && t < item.e) { sub = item.t; break; }
+        }
+        subtitleText.textContent = sub;
+        subtitleText.style.opacity = sub ? '1' : '0';
+
+        timeDisplay.textContent = fmt(t) + ' / ' + fmt(TOTAL);
+        timelineFill.style.width = ((t / TOTAL) * 100).toFixed(2) + '%';
+
+        const lt = t - cur.start;
+
+        // ---- SCENE 1: CLASSIC DIRECT PAGE TURN ----
+        if (cur.id === 0) {
+          applyRipple(s1Tap, lt, 2.2);
+          if (lt >= 2.3 && lt < 2.45) triggerOnce('w-s1-t1', 'turn');
+          const blink1 = lt >= 2.35 && lt < 2.47;
+          const blink2 = lt >= 6.45 && lt < 6.57;
+          if (lt >= 6.45 && lt < 6.6) triggerOnce('w-s1-t2', 'turn');
+          s1Blink.style.opacity = (blink1 || blink2) ? '0.18' : '0';
+          s1Page2.style.opacity = (lt >= 2.42 && lt < 6.5) ? '1' : '0';
+
+          s1Callout.style.opacity = lt > 1.4 ? '1' : '0';
+          s1Callout.style.transform = lt > 1.4 ? 'translateY(0)' : 'translateY(8px)';
+        }
+
+        // ---- SCENE 3: FONTS & KUAL CONVERTER ----
+        if (cur.id === 2) {
+          const page2 = lt >= 6.5;
+          s3PageTitle.textContent = page2 ? '字体 2 / 2' : '字体 1 / 2';
+          s3ListP1.style.display = page2 ? 'none' : 'flex';
+          s3ListP2.style.display = page2 ? 'flex' : 'none';
+          s3BtnPrev.style.display = page2 ? 'inline-block' : 'none';
+          s3BtnNext.style.display = page2 ? 'none' : 'inline-block';
+          s3BtnNext.classList.toggle('pulse', lt >= 5.8 && lt < 6.5);
+
+          const allRows = [fiOrig, fiWenkai, fiSong, fiMine1, fiMine2];
+          if (lt < 1.8) {
+            setSelectedFontRow(allRows, fiOrig, null);
+            s3BookBody.style.fontFamily = 'var(--sans)';
+            s3BookBody.style.webkitTextStroke = '0px transparent';
+          } else if (lt < 4.3) {
+            if (lt < 1.95) triggerOnce('w-s3-wk', 'tap');
+            setSelectedFontRow(allRows, fiWenkai, lt < 2.6 ? fiWenkai : null);
+            s3BookBody.style.fontFamily = 'var(--kai)';
+            s3BookBody.style.webkitTextStroke = '0.35px #151716';
+          } else if (lt < 6.5) {
+            if (lt < 4.45) triggerOnce('w-s3-song', 'tap');
+            setSelectedFontRow(allRows, fiSong, lt < 5.1 ? fiSong : null);
+            s3BookBody.style.fontFamily = 'var(--serif)';
+            s3BookBody.style.webkitTextStroke = '0.35px #151716';
+          } else if (lt < 9.8) {
+            if (lt < 6.65) triggerOnce('w-s3-p2', 'tap');
+            setSelectedFontRow(allRows, fiMine1, lt < 7.8 ? fiMine1 : null);
+            s3BookBody.style.fontFamily = 'var(--serif)';
+            s3BookBody.style.webkitTextStroke = '0.5px #151716';
+          } else {
+            if (lt < 9.95) triggerOnce('w-s3-woff', 'tap');
+            setSelectedFontRow(allRows, fiMine2, lt < 11.0 ? fiMine2 : null);
+            s3BookBody.style.fontFamily = 'var(--kai)';
+            s3BookBody.style.webkitTextStroke = '0.45px #151716';
+          }
+
+          const cardIdx = lt < 3.6 ? 0 : lt < 6.5 ? 1 : lt < 9.8 ? 2 : 3;
+          s3Cards.forEach((c, i) => c.classList.toggle('lit', i === cardIdx));
+
+          const convP = clamp((lt - 3.8) / 8.8, 0, 1);
+          kualBarFill.style.width = (convP * 100).toFixed(1) + '%';
+          if (lt < 3.8) kualStatus.textContent = 'Scanning fonts/ ...';
+          else if (lt < 6.4) kualStatus.textContent = 'Converting 1/3 ...';
+          else if (lt < 8.8) kualStatus.textContent = 'Converting 2/3 ...';
+          else if (lt < 10.8) kualStatus.textContent = 'Converting 3/3 ...';
+          else if (lt < 12.2) kualStatus.textContent = 'Indexing fonts ...';
+          else kualStatus.textContent = 'Done - 3/3 fonts converted';
+        }
+
+        // ---- SCENE 4: OLD-KINDLE TYPOGRAPHY & CRAFT ----
+        if (cur.id === 3) {
+          const open = lt >= 0.5 && lt < 10.4;
+          s4Panel.classList.toggle('open', open);
+
+          let weight = 0;
+          if (lt >= 1.8 && lt < 3.5) weight = 3;
+          else if (lt >= 3.5 && lt < 5.0) weight = 5;
+          else if (lt >= 5.0) weight = 3;
+
+          const indented = lt >= 5.8;
+          const lineBig = lt >= 7.0;
+          const dirty = lt >= 1.8;
+
+          if (lt >= 1.8 && lt < 1.95) triggerOnce('w-s4-1', 'tap');
+          if (lt >= 5.8 && lt < 5.95) triggerOnce('w-s4-2', 'tap');
+          if (lt >= 9.7 && lt < 9.85) triggerOnce('w-s4-3', 'tap');
+
+          s4ValWeight.textContent = String(weight);
+          s4BtnWeightPlus.classList.toggle('pulse', (lt >= 1.7 && lt < 2.3) || (lt >= 3.4 && lt < 4.0));
+          s4ValLine.textContent = lineBig ? '1.7 倍' : '1.5 倍';
+          s4IndentOff.classList.toggle('active', !indented);
+          s4IndentOn.classList.toggle('active', indented);
+          s4IndentOn.classList.toggle('pulse', lt >= 5.7 && lt < 6.4);
+
+          s4BtnApply.textContent = dirty ? '应用排版' : '完成';
+          s4BtnApply.classList.toggle('active', dirty);
+          s4BtnApply.classList.toggle('pulse', lt >= 9.6 && lt < 10.4);
+
+          s4BookBody.style.webkitTextStroke =
+            weight === 0 ? '0px transparent' :
+            weight === 3 ? '0.45px #151716' : '0.85px #151716';
+          s4BookBody.style.lineHeight = lineBig ? '1.72' : '1.5';
+          s4Ps.forEach(p => { p.style.textIndent = indented ? '2em' : '0'; });
+
+          const cardIdx = lt < 3.4 ? 0 : lt < 6.2 ? 1 : lt < 9.0 ? 2 : 3;
+          s4Cards.forEach((c, i) => c.classList.toggle('lit', i === cardIdx));
+          Object.keys(ws).forEach(k => ws[k].classList.toggle('active', Number(k) === weight));
+        }
+
+        // ---- SCENE 5: GESTURE & SANDBOX EXIT ----
+        if (cur.id === 4) {
+          if (lt >= 1.1 && lt < 2.8) {
+            const p = clamp((lt - 1.1) / 1.25, 0, 1);
+            s5HoldRing.style.opacity = '1';
+            s5HoldLabel.style.opacity = '1';
+            s5HoldArc.style.strokeDashoffset = String((1 - p) * 201);
+          } else {
+            s5HoldRing.style.opacity = '0';
+            s5HoldLabel.style.opacity = '0';
+          }
+          const sheetOpen = lt >= 2.5 && lt < 5.3;
+          if (lt >= 2.5 && lt < 2.65) triggerOnce('w-s5-sheet', 'tap');
+          s5Sheet.classList.toggle('open', sheetOpen);
+          s5BtnQuit.classList.toggle('hit', lt >= 4.4 && lt < 5.3);
+          if (lt >= 4.4 && lt < 4.55) triggerOnce('w-s5-quit', 'tap');
+          s5Home.classList.toggle('visible', lt >= 5.3);
+
+          const infoIdx = lt < 3.0 ? 0 : lt < 5.6 ? 1 : 2;
+          s5Infos.forEach((el, i) => el.classList.toggle('lit', i <= infoIdx));
+        }
+
+        // ---- SCENE 6: 4-STEP INSTALL ----
+        if (cur.id === 5) {
+          const activeStep = Math.min(3, Math.floor(lt / 2.0));
+          s6Steps.forEach((el, i) => el.classList.toggle('lit', i <= activeStep));
+          const dragP = easeOutCubic((lt % 3.0) / 2.1);
+          s6Flying.style.left = (12 + dragP * 76).toFixed(1) + '%';
+          s6Target.style.borderColor = dragP > 0.88 ? 'var(--accent)' : 'var(--line-dark)';
+        }
+      }
+
+      let playing = params.get('pause') !== '1' && !renderMode;
+      let currentTime = parseFloat(params.get('t') || '0');
+      if (!Number.isFinite(currentTime) || currentTime < 0) currentTime = 0;
+      if (currentTime > TOTAL) currentTime = TOTAL;
+      let lastTs = null;
+
+      if (params.get('clean') === '1' || renderMode) directorBar.classList.add('hidden');
+      if (params.get('sub') === '0') subtitleWrap.classList.add('hidden');
+      if (!playing) {
+        btnPlay.textContent = '播放 (Space)';
+        btnPlay.classList.remove('active');
+      }
+      renderAt(currentTime);
+
+      function tick(ts) {
+        if (lastTs === null) lastTs = ts;
+        const dt = (ts - lastTs) / 1000;
+        lastTs = ts;
+        if (playing) {
+          currentTime += dt;
+          if (currentTime >= TOTAL) {
+            currentTime = TOTAL;
+            playing = false;
+            btnPlay.textContent = '重播 (Space)';
+            btnPlay.classList.remove('active');
+          }
+        }
+        renderAt(currentTime);
+        requestAnimationFrame(tick);
+      }
+      if (!renderMode) requestAnimationFrame(tick);
+
+      function syncSlotVideos() {
+        document.querySelectorAll('.media-slot video').forEach(v => {
+          if (playing) v.play().catch(() => {});
+          else v.pause();
+        });
+      }
+
+      function togglePlay() {
+        if (currentTime >= TOTAL) currentTime = 0;
+        playing = !playing;
+        btnPlay.textContent = playing ? '暂停 (Space)' : '播放 (Space)';
+        btnPlay.classList.toggle('active', playing);
+        syncSlotVideos();
+      }
+
+      function seekTo(sec) {
+        currentTime = clamp(sec, 0, TOTAL);
+        lastTriggerKey = '';
+        renderAt(currentTime);
+        syncSlotVideos();
+      }
+
+      // Public API for headless video conversion (Playwright/Puppeteer + ffmpeg)
+      window.__PROMO__ = {
+        product: 'WeRead Beauty WebKit',
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        total: TOTAL,
+        scenes: SCENES,
+        seek: (sec) => { playing = false; seekTo(sec); },
+        pause: () => { playing = false; },
+        play: () => { playing = true; }
+      };
+
+      btnPlay.onclick = togglePlay;
+      document.getElementById('btnRestart').onclick = () => {
+        currentTime = 0; playing = true;
+        btnPlay.textContent = '暂停 (Space)'; btnPlay.classList.add('active');
+        lastTriggerKey = ''; syncSlotVideos();
+      };
+      document.getElementById('timeline').onclick = (e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        seekTo(clamp((e.clientX - rect.left) / rect.width, 0, 1) * TOTAL);
+      };
+
+      let subOn = params.get('sub') !== '0';
+      function toggleSub() {
+        subOn = !subOn;
+        subtitleWrap.classList.toggle('hidden', !subOn);
+        btnSub.textContent = '字幕: ' + (subOn ? '开' : '关') + ' (S)';
+        btnSub.classList.toggle('active', subOn);
+      }
+      btnSub.onclick = toggleSub;
+
+      function toggleSfx() {
+        sfxEnabled = !sfxEnabled;
+        btnSfx.textContent = '音效: ' + (sfxEnabled ? '开' : '关') + ' (M)';
+        btnSfx.classList.toggle('active', sfxEnabled);
+      }
+      btnSfx.onclick = toggleSfx;
+
+      let barHidden = params.get('clean') === '1' || renderMode;
+      function toggleBar() {
+        barHidden = !barHidden;
+        directorBar.classList.toggle('hidden', barHidden);
+        if (barHidden) {
+          toastHint.classList.add('show');
+          setTimeout(() => toastHint.classList.remove('show'), 2200);
+        }
+      }
+      document.getElementById('btnHide').onclick = toggleBar;
+
+      const mediaDrawer = document.getElementById('mediaDrawer');
+      document.getElementById('btnMedia').onclick = () => mediaDrawer.classList.toggle('open');
+      document.getElementById('closeDrawer').onclick = () => mediaDrawer.classList.remove('open');
+
+      document.querySelectorAll('.media-drawer input[type="file"]').forEach(input => {
+        input.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const slot = document.querySelector('.media-slot[data-slot="' + input.getAttribute('data-slot') + '"]');
+          if (!slot) return;
+          const url = URL.createObjectURL(file);
+          slot.innerHTML = '';
+          if (file.type.startsWith('video/')) {
+            const v = document.createElement('video');
+            v.src = url; v.loop = true; v.muted = true; v.playsInline = true; v.autoplay = true;
+            slot.appendChild(v); v.play().catch(() => {});
+          } else {
+            const img = document.createElement('img');
+            img.src = url; slot.appendChild(img);
+          }
+          const badge = document.createElement('span');
+          badge.className = 'media-slot-badge';
+          badge.textContent = '真机实拍';
+          slot.appendChild(badge);
+          slot.classList.add('has-media');
+        });
+      });
+
+      document.getElementById('clearMedia').onclick = () => {
+        document.querySelectorAll('.media-slot').forEach(slot => {
+          slot.classList.remove('has-media');
+          slot.innerHTML = '';
+        });
+      };
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+        else if (e.key === 'h' || e.key === 'H') toggleBar();
+        else if (e.key === 's' || e.key === 'S') toggleSub();
+        else if (e.key === 'm' || e.key === 'M') toggleSfx();
+        else if (e.key === 'r' || e.key === 'R') seekTo(0);
+        else if (e.key === 'ArrowRight') seekTo(currentTime + 3);
+        else if (e.key === 'ArrowLeft') seekTo(currentTime - 3);
+      });
+    })();
+  </script>
+</body>
+</html>
